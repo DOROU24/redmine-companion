@@ -18,13 +18,13 @@ const companionBrowser = (() => {
     const task = async () => {
       // requestWindow must run in the same gesture, before waiting for storage.
       let opened;
-      try { opened = await api.requestWindow({width:354,height:288}); }
+      try { opened = await api.requestWindow({width:288,height:150,preferInitialWindowPlacement:true}); }
       catch { throw Error(unavailable); }
       pip=opened;
       const d = opened.document;
       d.title = 'Таймер Redmine';
       d.documentElement.lang = 'ru';
-      d.body.style.margin = '0';
+      d.body.classList.add('rc-pip-shell');
       stylePanel(d);
       pipMount=d.createElement('main');
       pipMount.id='redmine-companion-timer';
@@ -230,13 +230,21 @@ const companionBrowser = (() => {
       }
     } else if (s) {
       const top=add(card,'div','top');
-      add(top,'span','status',label);
-      const hide=btn(top,'Скрыть',()=>d.defaultView.close(),'quiet','hide');
+      const issue=link(top,'#'+s.issue,issuePath(s.issue),'link rc-issue');
+      issue.setAttribute('aria-label','Открыть задачу #'+s.issue);
+      issue.title='Открыть задачу #'+s.issue+' в новой вкладке'+(s.title ? ': '+s.title : '');
+      icon(issue,'open');
+      const title=add(top,'div','title',s.title);
+      if (s.title) title.title=s.title;
+      const hide=btn(top,'',()=>d.defaultView.close(),'quiet','hide');
+      hide.setAttribute('aria-label','Скрыть');
       hide.title='Скрыть таймер, не сбрасывая время';
-      if (s.title) add(card,'div','title',s.title).title=s.title;
-      const timer=add(card,'div','clock',C.clock(C.elapsed(s,Date.now())));
+      const metric=add(card,'div','metric');
+      const timer=add(metric,'div','clock',C.clock(C.elapsed(s,Date.now())));
       timer.dataset.companionClock='';
       timer.setAttribute('role','timer');
+      add(metric,'span','status',label);
+      if (confirming) card.dataset.review='discard';
       if (confirming) {
         add(card,'div','help','Удалить замер? Время не спишется, статус задачи не изменится.').setAttribute('role','alert');
       } else if (s.phase==='uncertain') {
@@ -262,12 +270,6 @@ const companionBrowser = (() => {
         btn(row,'Нет записи',() => {
           if (window.confirm('Проверь журнал Redmine. Подтверждаешь, что запись не появилась?')) return change('retryAfterReview')();
         });
-      }
-      if (!confirming) {
-        const foot=add(card,'div','foot');
-        const issue=link(foot,'Открыть задачу #'+s.issue,issuePath(s.issue));
-        issue.title='Открыть задачу в новой вкладке';
-        icon(issue,'open');
       }
       if (hadFocus && !confirming) row.querySelector('button,a')?.focus();
     } else if (starting && !note) {

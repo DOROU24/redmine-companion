@@ -64,6 +64,154 @@
   #redmine-companion-timer .rc-row {grid-template-columns:1fr}
 }
 
+
+/* PiP only: a compact graphite surface with an Oggetto-inspired yellow accent. */
+.rc-pip-shell {
+  margin:0;
+  background:#1b1a16;
+  color-scheme:dark;
+}
+.rc-pip-shell #redmine-companion-timer {
+  --pip-bg:#1b1a16;
+  --pip-text:#f9f7ee;
+  --pip-muted:#c6c1af;
+  --pip-brand:#ffde00;
+  --pip-line:#504c3d;
+  --pip-button:#343126;
+  --pip-button-hover:#454031;
+  background:var(--pip-bg);
+  color:var(--pip-text);
+
+  & .rc-window {
+    padding:9px 10px 10px;
+    max-width:440px;
+  }
+  & .rc-top {
+    display:grid;
+    grid-template-columns:max-content minmax(0,1fr) 28px;
+    gap:6px;
+  }
+  & .rc-top .rc-issue {
+    min-height:28px;
+    color:var(--pip-text);
+    background:var(--pip-button);
+    border-radius:6px;
+    padding:3px 6px;
+    gap:3px;
+    font-size:12px;
+    font-weight:700;
+    line-height:1;
+    white-space:nowrap;
+  }
+  & .rc-top .rc-issue svg {width:11px;height:11px}
+  & .rc-top .rc-issue:hover {background:var(--pip-button-hover)}
+  & .rc-title {
+    display:block;
+    margin:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    color:var(--pip-muted);
+    font-size:12px;
+    font-weight:550;
+    line-height:1.3;
+  }
+  & .rc-top .rc-quiet {
+    width:28px;
+    height:28px;
+    min-height:28px;
+    padding:0;
+    border-radius:6px;
+    background:transparent;
+    color:var(--pip-muted);
+  }
+  & .rc-top .rc-quiet:hover {color:var(--pip-text);background:var(--pip-button-hover)}
+  & .rc-top .rc-quiet svg {width:14px;height:14px}
+  & .rc-metric {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:5px;
+    min-height:56px;
+  }
+  & .rc-clock {
+    margin:0;
+    color:var(--pip-text);
+    font-size:clamp(23px,13vw,38px);
+    font-weight:650;
+    line-height:1;
+    letter-spacing:-.03em;
+    white-space:nowrap;
+  }
+  & .rc-status {
+    padding:0;
+    flex-shrink:0;
+    color:var(--pip-muted);
+    background:none;
+    gap:5px;
+    font-size:11px;
+    font-weight:630;
+  }
+  & .rc-status::before {width:6px;height:6px;flex:none}
+  & [data-phase=running] .rc-status::before {background:var(--pip-brand)}
+  & [data-phase=paused] .rc-status::before {background:#a69f8b}
+  & [data-phase=ready] .rc-status::before {background:#dfc363}
+  & [data-phase=uncertain] .rc-status::before {background:#f3a156}
+  & .rc-row {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:6px;
+  }
+  & .rc-row :is(button,a.rc-link) {
+    background:var(--pip-button);
+    color:var(--pip-text);
+    border:1px solid var(--pip-line);
+    border-radius:7px;
+    min-height:32px;
+    padding:4px 5px;
+    font-size:12px;
+    font-weight:660;
+    line-height:1.15;
+    gap:4px;
+  }
+  & .rc-row :is(button,a.rc-link):hover {background:var(--pip-button-hover)}
+  & .rc-row :is(button,a.rc-link) svg {width:14px;height:14px}
+  & .rc-row :is(button,a.rc-link).rc-primary {
+    border-color:var(--pip-brand);
+    background:var(--pip-brand);
+    color:#211b00;
+  }
+  & .rc-row :is(button,a.rc-link).rc-primary:hover {background:#ffe64c}
+  & .rc-row button.rc-danger {background:#692e2d;border-color:#985250;color:#fff4ed}
+  & .rc-row button.rc-danger:hover {background:#833a36}
+  & :is(button,a.rc-link):focus-visible {
+    outline:2px solid #fff3a0;
+    outline-offset:2px;
+  }
+  & :is([data-review=discard],[data-phase=uncertain]) .rc-metric {min-height:33px}
+  & :is([data-review=discard],[data-phase=uncertain]) .rc-clock {font-size:clamp(20px,10vw,31px)}
+  & .rc-help {color:var(--pip-muted);margin:0 0 6px;text-align:left;font-size:12px;line-height:1.23}
+  & .rc-empty {margin:10px 0 6px;text-align:left;font-size:16px}
+  & [data-phase=idle]>.rc-secondary {
+    margin:10px 0 0;
+    min-height:30px;
+    background:var(--pip-button);
+    color:var(--pip-text);
+    font-size:12px;
+  }
+  & .rc-note {margin:8px 0 0;background:#302c1c;color:#f9e4a5;padding:4px 6px 4px 8px;line-height:1.25;font-size:12px}
+  & .rc-note .rc-quiet {padding:2px 6px;color:inherit;min-height:26px}
+}
+@media (max-width:250px) {
+  .rc-pip-shell #redmine-companion-timer .rc-window {padding-inline:7px}
+  .rc-pip-shell #redmine-companion-timer .rc-clock {font-size:clamp(20px,12vw,32px)}
+  .rc-pip-shell #redmine-companion-timer .rc-status {font-size:10px}
+  .rc-pip-shell #redmine-companion-timer .rc-row :is(button,a.rc-link) {font-size:11px}
+}
+@media (forced-colors:active) {
+  .rc-pip-shell #redmine-companion-timer :is(button,a.rc-link) {border:1px solid ButtonText}
+  .rc-pip-shell #redmine-companion-timer :is(button,a.rc-link):focus-visible {outline-color:Highlight}
+}
+
 #redmine-companion-hours[hidden] {display:none!important}
 #redmine-companion-hours {display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 8px; margin-inline-start:8px; max-width:100%}
 #redmine-companion-hours button {

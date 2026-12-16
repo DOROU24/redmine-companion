@@ -169,7 +169,24 @@ try {
     return pip;
   };
   const preview=async(p,name)=>{
-    if (previewMode) await panel(p).screenshot({path:'dist/v045-'+name+'.png'});
+    if (previewMode) await panel(p).screenshot({path:'dist/compact-'+name+'.png'});
+  };
+  const measure=async(pip,phase)=>{
+    const view=await pip.evaluate(()=>{
+      const body=document.querySelector('#redmine-companion-timer');
+      const ctrl=[...body.querySelectorAll('button,a')].map(e=>{
+        const r=e.getBoundingClientRect();
+        return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight+0.5 &&
+          r.right <= innerWidth+0.5 && r.width >= 24 && r.height >= 24;
+      });
+      return {width:innerWidth,height:innerHeight,horizontal:document.documentElement.scrollWidth>innerWidth,
+        clipped:ctrl.includes(false),controls:ctrl.length,content:Math.ceil(body.getBoundingClientRect().height)};
+    });
+    assert.ok(view.width<=300 && view.height<=165,JSON.stringify(view));
+    assert.equal(view.horizontal,false,JSON.stringify(view));
+    assert.equal(view.clipped,false,phase+' '+JSON.stringify(view));
+    assert.ok(view.controls>=4,phase+' '+JSON.stringify(view));
+    console.log('COMPACT_'+phase+': '+JSON.stringify(view));
   };
   const browserSession=await browser.newBrowserCDPSession();
   const windowId=async tab=>{
@@ -190,6 +207,7 @@ try {
   assert.match(await panel(pip).innerText(),previewMode ? /Проверить форму обратной связи/ : /Синтетическая задача <img>/);
   assert.equal(await start.isVisible(),false);
   assert.equal(await panel(pip).locator('img').count(),0);
+  await measure(pip,'RUNNING');
   await preview(pip,'timer-running');
   const original=await state(page);
   await page.clock.setFixedTime(new Date(original.since+3601000));
@@ -224,11 +242,15 @@ try {
   assert.equal((await state(issueTab)).phase,'running');
   assert.equal(startCount,0);
   assert.equal(logCount,0);
-  await button(pip,'Пауза').click();
+  const kbPause=button(pip,'Пауза');
+  await kbPause.focus();
+  assert.ok(await kbPause.evaluate(e=>e===e.ownerDocument.activeElement));
+  await kbPause.press('Space');
   await button(pip,'Продолжить').waitFor();
   const frozen=await state(page);
   assert.equal(frozen.phase,'paused');
   assert.equal(frozen.ms,3601000);
+  await measure(pip,'PAUSED');
   await preview(pip,'timer-paused');
   await page.clock.setFixedTime(new Date(original.since+10001000));
   await reveal(issueTab); // Replace an already initialized field, as Redmine can do.
@@ -257,6 +279,7 @@ try {
   pip=await pipOf(other,launch(other));
   await button(pip,'Завершить').click();
   await button(pip,'Не списывать').waitFor();
+  await measure(pip,'READY');
   await preview(pip,'timer-decision');
   const before=await state(other);
   const stale=await newPage(panel(pip).getByRole('link',{name:'К списанию'}));
@@ -268,6 +291,7 @@ try {
   console.log('PIP_OK: direct start, trusted Hide/Restore, opener reload, task and form in normal tabs');
 
   await button(pip,'Не списывать').click();
+  await measure(pip,'DISCARD');
   await preview(pip,'timer-discard');
   await pip.keyboard.press('Escape');
   assert.deepEqual(await state(other),before);
@@ -320,6 +344,7 @@ try {
   await panel(entry).getByText(/Ответ не получен/).waitFor();
   assert.equal((await state(other)).phase,'uncertain');
   await button(pip,'Нет записи').waitFor();
+  await measure(pip,'UNCERTAIN');
   assert.equal(await button(pip,'Не списывать').count(),0);
   await entry.getByRole('button',{name:'Списать в Redmine'}).click();
   await panel(entry).getByText(/Списание недоступно/).waitFor();
