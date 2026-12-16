@@ -19,7 +19,8 @@ const CompanionTimer = (() => {
     if (op === 'pause' && s.phase === 'running') return { ...s, phase: 'paused', ms: elapsed(s, now), since: null };
     if (op === 'finish' && ['running','paused'].includes(s.phase)) return { ...s, phase: 'ready', ms: elapsed(s, now), since: null };
     if (op === 'uncertain' && s.phase === 'ready') return { ...s, phase: 'uncertain' };
-    if (op === 'saved' && ['ready','uncertain'].includes(s.phase)) return null;
+    if (op === 'saved' && s.phase === 'uncertain') return null;
+    if (op === 'discard' && s.phase === 'ready') return null;
     throw Error('Действие недоступно для этого таймера');
   }
   function store(storage, locks, user, { now = Date.now, emit = () => {} } = {}) {

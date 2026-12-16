@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.4.2
+// @version     0.4.3
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -339,11 +339,13 @@ function addButton(text, handler, className = 'btn-default') {
     link.className = 'icon ' + className;
     link.href = '#';
     link.textContent = text;
+    link.setAttribute('aria-label', text); // Exclude the legacy icon font from the accessible name.
     link.addEventListener('click', event => {
         event.preventDefault();
         if (event.isTrusted) handler();
     });
     $('.manage-issue-buttons').first().append(link);
+    return link;
 }
 
 /**
@@ -1040,6 +1042,12 @@ if (isIssuePage) {
             if (canStartProgress()) {
                 addButton(getStartProgressText(), getStartProgressFunction(), 'icon-play');
             } else if (currentStatus == STATUS.IN_PROGRESS.TEXT) {
+                // A discarded or logged session leaves the issue In Progress.
+                // Re-start locally, without another Redmine status change.
+                const timerLink = addButton('Запустить таймер', () => {
+                    companionBrowser.start(null, issueID, document.querySelector('.subject h3')?.textContent);
+                }, 'icon-play');
+                if (timerLink) companionBrowser.bindStart(timerLink);
                 if (isOnReview()) {
                     addButton(TEXT.REVIEW_PASSED, reviewPassed, 'icon-good');
                     showTimer();

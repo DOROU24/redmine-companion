@@ -46,3 +46,14 @@ test('malformed state is not overwritten', async () => {
   const tab=t.store(storage,{request:async (key,fn)=>fn()},'9');
   await assert.rejects(tab.lock(l=>l.update('start',item)));
 });
+test('only the current, finished session can be discarded; not a pending time entry', () => {
+  const running=t.step(null,'start',0,item);
+  const paused=t.step(running,'pause',5000,item);
+  const ready=t.step(paused,'finish',6000,item);
+  const pending=t.step(ready,'uncertain',7000,item);
+  for (const state of [running,paused,pending]) assert.throws(()=>t.step(state,'discard',8000,item));
+  assert.throws(()=>t.step(ready,'discard',8000,{...item,id:'stale'}));
+  assert.throws(()=>t.step(ready,'saved',8000,item));
+  assert.equal(t.step(ready,'discard',8000,item),null);
+  assert.equal(t.step(null,'start',9000,{...item,id:'next'}).ms,0);
+});

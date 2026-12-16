@@ -3,30 +3,64 @@ const companionBrowser = (() => {
   const C = CompanionTimer;
   let storage, mount, pip, pipMount, account, beginning, note = '';
   const isHost = location.hash === '#redmine-companion-timer';
-  const compact = 'width:100%;box-sizing:border-box;padding:12px;color:#192637;background:#fff;overflow-wrap:anywhere;font:14px system-ui,sans-serif';
-  function openHost() {
-    const host = new URL('/',location.origin);
-    host.hash = 'redmine-companion-timer';
-    const target = window.open('', 'redmine-companion-host');
-    if (!target) throw Error('Браузер заблокировал отдельную вкладку');
+  let startLink, starting = false, inline = false, formBlocked = false;
+  const hostUrl = location.origin + '/#redmine-companion-timer';
+  const fallbackMessage = 'Окно заблокировано. Разреши всплывающие окна для Redmine или используй эту панель.';
+  // A browser gesture cannot be saved until the status POST returns. Reserve the
+  // window now, but do not load a new Redmine document until the start succeeds.
+  function reserveHost() {
     try {
-      if (target.location.href !== host.href) target.location.replace(host.href);
+      const target = window.open('', 'redmine-companion-host-' + user(), 'popup,width=374,height=300');
+      if (!target) return null;
+      const fresh = target.location.href === 'about:blank';
+      if (fresh) {
+        target.document.title = 'Таймер Redmine';
+        target.document.body.textContent = 'Запускаем таймер…';
+      } else if (target.location.href !== hostUrl) {
+        // Never navigate away from unrelated content in a reused named window.
+        return null;
+      }
+      return {target,fresh};
+    } catch { return null; }
+  }
+  function showHost(reserved) {
+    try {
+      if (!reserved || reserved.target.closed) return false;
+      const {target,fresh} = reserved;
+      if (fresh) target.location.replace(hostUrl);
       target.focus();
-    } catch { notify('Открой вкладку таймера заново'); }
+      return true;
+    } catch { return false; }
+  }
+  function openHost() {
+    inline = !showHost(reserveHost());
+    note = inline ? fallbackMessage : '';
+    render();
+  }
+  function openForm(state) {
+    const current = storage.read();
+    if (current?.id !== state.id || current.phase !== 'ready') throw Error('Таймер изменился. Проверь его состояние.');
+    const formWindow = window.open(timePath(state.issue), '_blank', 'popup,width=920,height=760');
+    formBlocked = !formWindow;
+    if (formWindow) formWindow.focus();
+    render();
+  }
+  function stylePanel(d) {
+    const style = d.createElement('style');
+    style.textContent = companionResource('timer_CSS');
+    d.head.append(style);
   }
   async function openPip() {
-    if (pip && !pip.closed) return;
-    if (!window.documentPictureInPicture) throw Error('Плавающее окно недоступно; используй панель на странице');
-    const opened = await window.documentPictureInPicture.requestWindow({width:340,height:265});
+    if (pip && !pip.closed) { pip.focus(); return; }
+    if (!window.documentPictureInPicture) throw Error('Этот браузер не поддерживает режим поверх окон.');
+    const opened = await window.documentPictureInPicture.requestWindow({width:354,height:266});
     pip=opened;
     const d = opened.document;
-    d.title = 'Redmine Companion';
+    d.title = 'Таймер Redmine';
     d.body.style.margin = '0';
-    const style=d.createElement('style');
-    style.textContent='button{font:inherit;padding:5px 8px;cursor:pointer} strong{display:block} [data-companion-clock]{font-size:26px;font-variant-numeric:tabular-nums} a{display:inline-block;margin:4px}';
-    d.head.append(style);
+    stylePanel(d);
     pipMount=d.createElement('main');
-    pipMount.style.cssText=compact;
+    pipMount.id='redmine-companion-timer';
     d.body.append(pipMount);
     opened.addEventListener('pagehide',()=>{
       if (pip===opened) {pip=null; pipMount=null; render();}
@@ -91,7 +125,7 @@ const companionBrowser = (() => {
     if (!beginning) beginning = (async () => {
       try { account = await resolveAccount(); } catch { account = null; }
       if (!account) {
-        if (/^\/issues\/[1-9]\d*\/?$/.test(location.pathname)) {
+        if (isHost || /^\/issues\/[1-9]\d*\/?$/.test(location.pathname)) {
           mountPanel();
           notify('Companion не смог определить текущего пользователя. Обнови страницу после входа в Redmine.');
         }
@@ -104,22 +138,31 @@ const companionBrowser = (() => {
   }
   function mountPanel() {
     if (mount) return;
-
+    stylePanel(document);
     mount = document.createElement('section');
     mount.id = 'redmine-companion-timer';
-    mount.setAttribute('aria-label','Redmine Companion');
-    mount.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:10001;padding:10px;background:#fff;color:#192637;border:1px solid #678;border-radius:8px;max-width:min(360px,calc(100vw - 24px));overflow-wrap:anywhere;box-shadow:0 2px 12px #0003';
+    mount.setAttribute('aria-label','Таймер Redmine');
     if (isHost) {
-      mount.style.cssText=compact;
-      const title=document.createElement('h1');
-      title.textContent='Плавающий таймер Redmine';
-      document.body.replaceChildren(title,mount);
-    } else document.body.append(mount);
+      document.title='Таймер Redmine';
+      document.documentElement.classList.add('rc-window');
+      document.body.replaceChildren(mount);
+    } else {
+      mount.className = 'rc-dock';
+      document.body.append(mount);
+    }
+  }
+  function bindStart(link) {
+    startLink = link;
+    render();
   }
   function init() {
     if (storage || !user()) return;
     storage=C.store(localStorage,navigator.locks,user(),{emit:render});
     mountPanel();
+    if (!isHost && sessionStorage.getItem(storage.key + ':inline')) {
+      sessionStorage.removeItem(storage.key + ':inline');
+      inline = true; note = fallbackMessage;
+    }
     window.addEventListener('storage', e => { if (e.key === storage.key || e.key === null) render(); });
     window.addEventListener('pageshow',render);
     setInterval(() => {
@@ -134,7 +177,10 @@ const companionBrowser = (() => {
   function refreshClock(el) {
     try {
       const s = storage.read();
-      if (s) el.textContent = C.clock(C.elapsed(s, Date.now()));
+      if (s) {
+        const value = C.clock(C.elapsed(s, Date.now()));
+        if (el.textContent !== value) el.textContent = value;
+      }
     } catch { el.textContent = '—'; }
   }
   function notify(message) { note = message; render(); }
@@ -148,58 +194,138 @@ const companionBrowser = (() => {
     if (!mount) return;
     let s;
     try { s = storage?.read(); } catch { note = 'Не удалось прочитать состояние таймера; данные не удалены.'; }
+    if (!s) inline = false;
+    if (s?.phase !== 'ready') formBlocked = false;
+    if (startLink) startLink.style.display = s ? 'none' : '';
     mount.hidden = !s && !note && !isHost;
     renderPanel(mount,s,false);
     if (pipMount) renderPanel(pipMount,s,true);
   }
+  const glyphs = {
+    pause:'M8 5v14M16 5v14', play:'M6 4l13 8-13 8Z', finish:'M5 12l5 5L20 6',
+    open:'M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5',
+    popup:'M3 5h18v14H3ZM12 11h6v5h-6Z', close:'M6 6l12 12M18 6L6 18'
+  };
   function renderPanel(root,s,floating) {
     const d = root.ownerDocument;
+    const hadFocus = root.contains(d.activeElement);
     root.replaceChildren();
-    function line(tag, text) {
-      const e = d.createElement(tag); e.textContent = text; root.append(e); return e;
+    function add(parent,tag,cls,text) {
+      const el = d.createElement(tag);
+      el.className='rc-'+cls;
+      if (text) el.textContent=text;
+      parent.append(el);
+      return el;
     }
-    function btn(label, action) {
-      const b = line('button',label);
-      b.type='button'; b.style.margin='3px'; b.addEventListener('click',safe(action));
+    function icon(parent,key) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg=d.createElementNS(ns,'svg'), path=d.createElementNS(ns,'path');
+      svg.setAttribute('viewBox','0 0 24 24');
+      svg.setAttribute('aria-hidden','true');
+      path.setAttribute('d',glyphs[key]);
+      svg.append(path);
+      parent.prepend(svg);
     }
-    function link(label,path) {
-      const a=line('a',label);
+    function btn(to,text,action,cls='secondary',glyph) {
+      const b=add(to,'button',cls,text);
+      b.type='button';
+      if (glyph) icon(b,glyph);
+      b.addEventListener('click',safe(action));
+      return b;
+    }
+    function link(to,text,path) {
+      const a=add(to,'a','link',text);
       a.href=location.origin+path;
-      if (isHost || floating) { a.target='_blank'; a.rel='noopener'; }
+      a.target='_blank';
+      a.rel='noopener';
+      return a;
     }
-    if (s) {
-      line('strong','#' + s.issue + ' ' + s.title);
-      const clock = line('div', C.clock(C.elapsed(s,Date.now())));
-      clock.dataset.companionClock = '';
-      line('div',{running:'В работе',paused:'Пауза',ready:'Готово к списанию',uncertain:'Проверь, было ли списание'}[s.phase]);
-      function change(op) { return () => { note = ''; return storage.lock(t => t.update(op,s)); }; }
-      if (s.phase === 'running') btn('Пауза',change('pause'));
-      if (s.phase === 'paused') btn('Продолжить',change('resume'));
-      if (s.phase === 'running' || s.phase === 'paused') btn('Завершить',change('finish'));
-      if (s.phase === 'ready') link('Открыть форму списания',timePath(s.issue));
-      if (s.phase === 'uncertain') {
-        btn('Списано, закрыть таймер',() => {
+    function timer(to) {
+      const el=add(to,'span','clock',C.clock(C.elapsed(s,Date.now())));
+      el.dataset.companionClock='';
+      el.setAttribute('role','timer');
+    }
+    function change(op) {
+      return () => {
+        note='';
+        return storage.lock(t => t.update(op,s));
+      };
+    }
+    function confirmDiscard(show) {
+      root.dataset.discard=show ? s.id : '';
+      render();
+      root.querySelector(show ? '.rc-back' : '.rc-skip')?.focus();
+    }
+    if (!s || s.phase !== 'ready') delete root.dataset.discard;
+    const confirming=s && s.phase==='ready' && root.dataset.discard===s.id;
+    root.onkeydown=e=>{
+      if (e.key==='Escape' && confirming) { e.preventDefault(); confirmDiscard(false); }
+    };
+    const separate=isHost || floating;
+    const card=add(root,'div',separate ? 'window' : inline ? 'panel' : 'mini');
+    const label={running:'В работе',paused:'Пауза',ready:'Готово к списанию',uncertain:'Проверь списание'}[s?.phase];
+    card.dataset.phase=s?.phase || 'idle';
+    if (s && !separate && !inline) {
+      const launch=btn(card,'',openHost,'launch');
+      launch.setAttribute('aria-label','Открыть таймер в отдельном окне');
+      launch.title=s.title;
+      add(launch,'span','status','#'+s.issue);
+      timer(launch);
+      add(launch,'span','caption',s.phase==='ready' ? 'Выбрать действие' : label);
+      icon(add(launch,'span','arrow'),'open');
+    } else if (s) {
+      const top=add(card,'div','top');
+      const issue=link(top,'#'+s.issue,issuePath(s.issue));
+      issue.title='Открыть задачу в новой вкладке';
+      icon(issue,'open');
+      add(top,'span','status',label);
+      if (s.title) add(card,'div','title',s.title).title=s.title;
+      timer(card);
+      if (confirming) {
+        add(card,'div','help','Удалить замер? Время не спишется, статус задачи не изменится.').setAttribute('role','alert');
+      } else if (s.phase==='uncertain') {
+        add(card,'div','help','Сначала проверь журнал трудозатрат в Redmine.');
+      }
+      const row=add(card,'div','row');
+      if (s.phase==='running' || s.phase==='paused') {
+        if (s.phase==='running') btn(row,'Пауза',change('pause'),'primary','pause');
+        else btn(row,'Продолжить',change('resume'),'primary','play');
+        btn(row,'Завершить',change('finish'),'secondary','finish');
+      } else if (confirming) {
+        btn(row,'Назад',()=>confirmDiscard(false),'back');
+        btn(row,'Удалить замер',change('discard'),'danger');
+      } else if (s.phase==='ready') {
+        btn(row,'К списанию',()=>openForm(s),'primary','open').title='Открыть форму списания в отдельном окне';
+        btn(row,'Не списывать',()=>confirmDiscard(true),'skip');
+        if (formBlocked) {
+          add(card,'div','help','Браузер заблокировал окно.');
+          link(card,'Открыть форму в новой вкладке',timePath(s.issue));
+        }
+      } else if (s.phase==='uncertain') {
+        btn(row,'Уже списано',() => {
           if (window.confirm('В Redmine уже есть запись времени для этой работы?')) return change('saved')();
         });
-        btn('Не списано, открыть форму',async () => {
-          if (!window.confirm('Проверь журнал Redmine. Подтверждаешь, что запись не появилась?')) return;
-          await change('retryAfterReview')();
+        btn(row,'Нет записи',() => {
+          if (window.confirm('Проверь журнал Redmine. Подтверждаешь, что запись не появилась?')) return change('retryAfterReview')();
         });
       }
-      link('Открыть задачу',issuePath(s.issue));
-    }
-    if (!s && (isHost || floating)) line('p','Нет активного таймера. Начни работу над задачей в Redmine.');
-    if (!floating && (s || isHost)) {
-      if (isHost) {
-        if (!pip || pip.closed) btn('Открыть поверх окон',openPip);
-        else line('div','Плавающее окно открыто.');
-        line('p','Не закрывай эту вкладку, пока нужно плавающее окно.');
-      } else {
-        btn('Плавающее окно',openPip);
-        btn('Отдельная вкладка таймера',openHost);
+      if (!floating && !confirming) {
+        const foot=add(card,'div','foot');
+        if (!isHost) btn(foot,'Открыть окно',openHost,'quiet','open');
+        else if (pip && !pip.closed) add(foot,'span','help','Таймер поверх окон. Оставь это окно открытым.');
+        else if (window.documentPictureInPicture) btn(foot,'Поверх окон',openPip,'quiet','popup');
       }
+      if (hadFocus && !confirming) row.querySelector('button')?.focus();
+    } else if (separate && !note) {
+      add(card,'div','empty','Таймер остановлен');
+      add(card,'div','help','Новый отсчёт можно начать из задачи в Redmine.');
+      btn(card,'Закрыть окно',()=>d.defaultView.close(),'secondary','close');
     }
-    if (note) line('div',note).setAttribute('role','status');
+    if (note) {
+      const message=add(card,'div','note',note);
+      message.setAttribute('role','status');
+      btn(message,'',()=>notify(''),'quiet','close').setAttribute('aria-label','Закрыть уведомление');
+    }
   }
   async function submit(form, opts = {}) {
     if (!form) throw Error('Форма редактирования Redmine недоступна. Проверь права на задачу.');
@@ -242,25 +368,40 @@ const companionBrowser = (() => {
     finally { assigning = false; }
   }
   async function start(form, issue, title) {
+    if (starting) return;
+    starting = true;
+    let reserved;
     try {
-      await ready();
-      if (!storage) throw Error('Войдите в Redmine');
+      if (!storage || !/^[1-9]\d*$/.test(issue)) throw Error('Проверь задачу и вход в Redmine');
+      const prior = storage.read();
+      if (prior?.issue === issue && (!form || prior.phase !== 'paused')) { openHost(); return; }
+      if (prior && prior.issue !== issue) throw Error('Сначала заверши таймер по задаче #' + prior.issue);
+      if (!form && (statusId(document) !== 2 || assignee(document) !== user())) throw Error('Проверь статус и исполнителя задачи.');
+      reserved = reserveHost();
       await storage.lock(async t => {
         const s = t.get();
-        if (s?.issue === issue && s.phase === 'running') throw Error('Этот таймер уже запущен');
-        if (s && (s.issue !== issue || s.phase !== 'paused')) throw Error('Сначала спиши время по активной задаче');
-        const { response, page } = await submit(form, { path: new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[status_id]':'2'} });
-        const status = statusId(page);
-        if (!response.ok || !response.redirected || new URL(response.url).pathname !== issuePath(issue) ||
-          errors(page) || status !== 2) {
-          throw Error('Redmine не подтвердил In Progress. Таймер не запущен, проверь статус задачи.');
+        if (s?.id !== prior?.id || s?.phase !== prior?.phase) throw Error('Таймер уже изменился в другой вкладке');
+        if (form) {
+          const { response, page } = await submit(form, { path: new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[status_id]':'2'} });
+          if (!response.ok || !response.redirected || new URL(response.url).pathname !== issuePath(issue) ||
+            errors(page) || statusId(page) !== 2) {
+            throw Error('Redmine не подтвердил In Progress. Таймер не запущен, проверь статус задачи.');
+          }
         }
         note = '';
         if (s) t.update('resume',s);
         else t.update('start',{issue,title,id:crypto.randomUUID()});
       });
-      location.assign(issuePath(issue));
-    } catch (error) { notify(error.message || 'Не удалось начать работу'); }
+      inline = !showHost(reserved);
+      if (inline) notify(fallbackMessage);
+      if (form) {
+        if (inline) sessionStorage.setItem(storage.key + ':inline','1');
+        location.assign(issuePath(issue));
+      }
+    } catch (error) {
+      try { if (reserved?.fresh && reserved.target.location.href === 'about:blank') reserved.target.close(); } catch {}
+      notify(error.message || 'Не удалось начать работу');
+    } finally { starting = false; }
   }
   function prepareTimeForm() {
     const id = location.pathname.match(/^\/issues\/([1-9]\d*)\/time_entries\/new\/?$/)?.[1];
@@ -311,9 +452,9 @@ const companionBrowser = (() => {
     const s=current(issue);
     if (!s) return;
     if (['paused','running'].includes(s.phase)) await storage.lock(t=>t.update('finish',s));
-    if (storage.read()?.phase === 'ready') location.assign(timePath(issue));
+    if (!isHost && navigator.userActivation?.isActive) openHost();
   }
   document.addEventListener('DOMContentLoaded',ready,{once:true});
   if (document.readyState !== 'loading') ready();
-  return {init,ready,start,assign,userId,assignee,statusId,current,pause,finish,notify};
+  return {bindStart,init,ready,start,assign,userId,assignee,statusId,current,pause,finish,notify};
 })();
