@@ -8,32 +8,40 @@ const jq=await read(new URL('../dist/jquery-fixture.js',import.meta.url));
 const select2=await read(new URL('../dist/select2-fixture.js',import.meta.url));
 const issue='/issues/123';
 const form=issue+'/time_entries/new';
-let status='New', startCount=0, logCount=0, outcome='reject', spent='';
+let status='открыто', assigned=false, assignCount=0, startCount=0, logCount=0, outcome='reject', spent='';
 const html=(main,flash='') => '<!doctype html><meta charset="utf-8"><title>Redmine — локальный стенд</title>'+
   '<meta name="csrf-token" content="synthetic-only"><div id="loggedas"><a href="/users/7">Test</a></div>'+
-  '<a class="my-account">My account</a><div id="content">'+flash+main+'</div>'+
-  '<script src="/jquery.js"></script><script src="/select2.js"></script><script>window.unsafeWindow=window; window.GM_getValue=(k,v)=>({user_role:"back_dev",version_4:true,is_reviewer:false})[k]??v; window.GM_setValue=()=>{};window.GM_getResourceText=()=>"";window.GM_addStyle=()=>{};window.GM_registerMenuCommand=()=>{};</script>'+
+  '<a class="my-account">Моя учётная запись</a><div id="content">'+flash+main+'</div>'+
+  '<script src="/jquery.js"></script><script src="/select2.js"></script><script src="/shim.js"></script>'+
   '<script src="/companion.js"></script>';
 const issuePage=()=>html('<div class="contextual"></div><div class="issue tracker-1"><div class="subject"><h3>Синтетическая задача &lt;img&gt;</h3></div>'+
-  '<div class="status"><div class="value">'+status+'</div></div><div class="assigned-to"><div class="value"><a href="/users/7">Test</a></div></div></div>'+
-  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><select name="issue[status_id]" id="issue_status_id"><option value="1">New</option><option value="2">In Progress</option></select></form>');
+  '<div class="status"><div class="value">'+status+'</div></div><div class="assigned-to"><div class="value"><a href="/users/'+(assigned?'7':'8')+'">Test</a></div></div></div>'+
+  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><select name="issue[status_id]" id="issue_status_id"><option value="1">New</option><option value="2">In Progress</option></select></form>');
 const entryPage=(error='')=>html('<form id="new_time_entry" method="POST" action="'+issue+'/time_entries">'+
   '<label>Hours <input id="time_entry_hours" name="time_entry[hours]" required></label>'+
   '<button>Списать в Redmine</button></form>',error);
 const server=createServer(async (req,res)=>{
-  const reply=(body,type='text/html; charset=utf-8',code=200)=>{ res.writeHead(code,{'Content-Type':type});res.end(body); };
+  const reply=(body,type='text/html; charset=utf-8',code=200)=>{ res.writeHead(code,{'Content-Type':type,'Content-Security-Policy':"script-src 'self'; object-src 'none'"});res.end(body); };
   const redirect=location=>{res.writeHead(303,{Location:location});res.end();};
+  if(req.url==='/shim.js')return reply('window.unsafeWindow=window; window.GM_getValue=(k,v)=>({user_role:"back_dev",version_4:true,is_reviewer:false})[k]??v; window.GM_setValue=()=>{};window.GM_getResourceText=()=>"";window.GM_addStyle=()=>{};window.GM_registerMenuCommand=()=>{};','application/javascript');
   if(req.url==='/jquery.js')return reply(jq,'application/javascript');
   if(req.url==='/select2.js')return reply(select2,'application/javascript');
   if(req.url==='/companion.js')return reply(js,'application/javascript');
   if(req.url==='/my/api_key')return reply('<pre>'+ 'a'.repeat(40)+'</pre>');
   if(req.url?.startsWith('/time_entries.json'))return reply('{"time_entries":[]}', 'application/json');
   if(req.url===issue && req.method==='POST') {
-    startCount++;
     const chunks=[];for await(const c of req)chunks.push(c);
     const body=Buffer.concat(chunks).toString();
+    assert.ok(!body.includes('draft not for submission'));
+    if(body.includes('name="issue[assigned_to_id]"\r\n\r\n7')) {
+      assert.ok(!body.includes('name="issue[status_id]"'));
+      assignCount++;
+      if(assignCount===1)return reply(html('','<div id="errorExplanation">Отказ</div>'),'text/html',422);
+      assigned=true;return redirect(issue);
+    }
+    startCount++;
     if(!body.includes('name="issue[status_id]"\r\n\r\n2') || startCount===1) return reply(html('','<div id="errorExplanation">Отказ</div>'),'text/html',422);
-    status='In Progress';return redirect(issue);
+    status='В работе';return redirect(issue);
   }
   if(req.url===issue)return reply(issuePage());
   if(req.url===form)return reply(entryPage());
@@ -61,10 +69,20 @@ try {
   const button=(p,name)=>panel(p).getByRole('button',{name,exact:true});
   await other.goto(base+'/projects');
   await page.goto(base+issue);
-  await page.getByRole('link',{name:'Start Progress',exact:true}).click();
+  const assign=page.getByRole('link',{name:/назначить на ме/i});
+  await assign.click();
+  await panel(page).getByText(/не подтвердил назначение/).waitFor();
+  assert.equal(assigned,false);
+  await assign.click();
+  await page.getByRole('link',{name:'Начать работу',exact:true}).waitFor();
+  assert.equal(assigned,true);
+  assert.equal(assignCount,2);
+  assert.equal(await panel(other).isVisible(),false);
+  console.log('ASSIGN_OK: localized card, strict CSP, failure and retry');
+  await page.getByRole('link',{name:'Начать работу',exact:true}).click();
   await panel(page).getByText(/не подтвердил/).waitFor();
   assert.equal(await panel(other).isVisible(),false);
-  await page.getByRole('link',{name:'Start Progress',exact:true}).click();
+  await page.getByRole('link',{name:'Начать работу',exact:true}).click();
   await panel(other).getByText('В работе',{exact:true}).waitFor();
   await panel(page).getByText('В работе',{exact:true}).waitFor();
   assert.equal(startCount,2);

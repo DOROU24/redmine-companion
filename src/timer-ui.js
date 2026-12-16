@@ -35,9 +35,23 @@ const companionBrowser = (() => {
   }
   const issuePath = id => '/issues/' + id;
   const timePath = id => issuePath(id) + '/time_entries/new';
-  function user() {
-    return document.querySelector('#loggedas a')?.getAttribute('href')?.match(/^\/users\/([1-9]\d*)\/?$/)?.[1];
+  function userLinkId(link) {
+    const href=link?.getAttribute('href');
+    if (!href) return null;
+    const url=new URL(href,location.origin);
+    return url.origin===location.origin ? url.pathname.match(/^\/users\/([1-9]\d*)\/?$/)?.[1] || null : null;
   }
+  const userId = d => userLinkId(d.querySelector('#loggedas a'));
+  const assignee = d => userLinkId(d.querySelector('div.assigned-to > div.value a[href]'));
+  function statusId(d) {
+    const cls=d.querySelector('#content div.issue')?.className || '';
+    const id=cls.match(/(?:^|\s)status-(\d+)(?:\s|$)/)?.[1] ||
+      d.querySelector('select#issue_status_id option[selected]')?.value;
+    if (id && /^\d+$/.test(id)) return Number(id);
+    const label=d.querySelector('div.status > div.value')?.textContent?.trim().toLowerCase();
+    return ({new:1,'открыто':1,'новая':1,'новый':1,'in progress':2,'в работе':2,'в процессе':2})[label] || null;
+  }
+  const user = () => userId(document);
   function init() {
     if (storage || !user()) return;
     storage = C.store(localStorage, navigator.locks, user(), { emit: render });
@@ -133,18 +147,45 @@ const companionBrowser = (() => {
     if (note) line('div',note).setAttribute('role','status');
   }
   async function submit(form, opts = {}) {
+    if (!form) throw Error('Форма редактирования Redmine недоступна. Проверь права на задачу.');
     const url = new URL(form.action, location.href);
     if (url.origin !== location.origin || form.method.toLowerCase() !== 'post' || !opts.path.test(url.pathname)) {
       throw Error('Неожиданный адрес формы Redmine; запрос не отправлен');
     }
-    const body = opts.submitter ? new FormData(form,opts.submitter) : new FormData(form);
-    if (opts.status) body.set('issue[status_id]', opts.status);
+    const original = opts.submitter ? new FormData(form,opts.submitter) : new FormData(form);
+    const body = opts.issueFields ? new FormData() : original;
+    if (opts.issueFields) {
+      for (const key of ['_method','authenticity_token','utf8','lock_version','issue[lock_version]']) {
+        for (const value of original.getAll(key)) body.append(key,value);
+      }
+      if (!body.has('authenticity_token')) {
+        const csrf = document.querySelector('meta[name=csrf-token]')?.content;
+        if (csrf) body.set('authenticity_token',csrf);
+      }
+      for (const [key,value] of Object.entries(opts.issueFields)) body.set(key,value);
+    }
     const response = await fetch(url,{method:'POST',body,credentials:'same-origin',mode:'same-origin',signal:AbortSignal.timeout(18000)});
     const html = await response.text();
     const page = new DOMParser().parseFromString(html, 'text/html');
     return { response, page };
   }
   function errors(page) { return Boolean(page.querySelector('#errorExplanation, .flash.error, #flash_error')); }
+  let assigning = false;
+  async function assign(form,issue,id) {
+    if (assigning) return;
+    assigning = true;
+    try {
+      init();
+      if (!/^[1-9]\d*$/.test(issue) || user() !== id || !id) throw Error('Не удалось определить задачу или пользователя');
+      const {response,page}=await submit(form,{path:new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[assigned_to_id]':id}});
+      if (!response.ok || !response.redirected || new URL(response.url).pathname !== issuePath(issue) ||
+        errors(page) || assignee(page) !== id) {
+        throw Error('Redmine не подтвердил назначение. Проверь исполнителя в карточке и права на редактирование.');
+      }
+      location.assign(issuePath(issue));
+    } catch (error) { notify(error.message || 'Не удалось назначить задачу'); }
+    finally { assigning = false; }
+  }
   async function start(form, issue, title) {
     try {
       init();
@@ -153,10 +194,10 @@ const companionBrowser = (() => {
         const s = t.get();
         if (s?.issue === issue && s.phase === 'running') throw Error('Этот таймер уже запущен');
         if (s && (s.issue !== issue || s.phase !== 'paused')) throw Error('Сначала спиши время по активной задаче');
-        const { response, page } = await submit(form, { path: new RegExp('^'+issuePath(issue)+'/?$'),status:'2' });
-        const status = page.querySelector('div.status > div.value')?.textContent?.trim().toLowerCase();
+        const { response, page } = await submit(form, { path: new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[status_id]':'2'} });
+        const status = statusId(page);
         if (!response.ok || !response.redirected || new URL(response.url).pathname !== issuePath(issue) ||
-          errors(page) || !['in progress','в работе'].includes(status)) {
+          errors(page) || status !== 2) {
           throw Error('Redmine не подтвердил In Progress. Таймер не запущен, проверь статус задачи.');
         }
         note = '';
@@ -219,5 +260,5 @@ const companionBrowser = (() => {
   }
   document.addEventListener('DOMContentLoaded',init,{once:true});
   if (document.readyState !== 'loading') init();
-  return {init,start,current,pause,finish,notify};
+  return {init,start,assign,userId,assignee,statusId,current,pause,finish,notify};
 })();

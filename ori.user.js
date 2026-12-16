@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.4.0
+// @version     0.4.1
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -330,15 +330,20 @@ function getDefaultActivity() {
 /**
  *  Add button function
  */
-function addButton(text, action, className) {
-
-    if (typeof(className) === "undefinded") {
-        className = 'btn-default';
+function addButton(text, handler, className = 'btn-default') {
+    if (!$buttonsContainer.length || typeof handler !== 'function') return;
+    if (!$('.manage-issue-buttons').length) {
+        $('<div class="contextual manage-issue-buttons"></div>').insertAfter($buttonsContainer.first());
     }
-    if ($('.manage-issue-buttons').length == 0) {
-        $('<div class="contextual manage-issue-buttons"></div>').insertAfter($buttonsContainer);
-    }
-    $('.manage-issue-buttons').append('<a class="icon ' + className + '" onclick="' + action + '; return false;" href="#">' + text + '</a>');
+    const link = document.createElement('a');
+    link.className = 'icon ' + className;
+    link.href = '#';
+    link.textContent = text;
+    link.addEventListener('click', event => {
+        event.preventDefault();
+        if (event.isTrusted) handler();
+    });
+    $('.manage-issue-buttons').first().append(link);
 }
 
 /**
@@ -387,16 +392,10 @@ function getStartProgressText() {
  * @returns {string}
  */
 function getStartProgressFunction() {
-    if (isTimerStarted()) {
-        return camelCase(EN_TEXT.CONTINUE_PROGRESS);
-    }
-    if (getMyRole() == ROLES.QA) {
-        return camelCase(EN_TEXT.START_TESTING);
-    }
-    if (canDoReview()) {
-        return camelCase(EN_TEXT.START_REVIEW);
-    }
-    return camelCase(EN_TEXT.START_PROGRESS);
+    if (isTimerStarted()) return continueProgress;
+    if (getMyRole() == ROLES.QA) return startTesting;
+    if (canDoReview()) return startReview;
+    return startProgress;
 }
 
 /**
@@ -602,7 +601,7 @@ function startProgress() {
  * Continue issue progress
  */
 function continueProgress() {
-    unsafeWindow.startProgress();
+    startProgress();
 }
 
 /**
@@ -623,7 +622,7 @@ function startTesting() {
         GM_setValue(issueID + '_testing', true);
     }, 0);
 
-    unsafeWindow.startProgress();
+    startProgress();
 }
 
 function formPrepareToShowInPopup() {
@@ -794,8 +793,7 @@ function frozeProgress() {
  * Assign issue to me
  */
 function assignToMe() {
-    FIELDS.ASSIGNEE.val(myID);
-    $('#issue-form').submit();
+    return companionBrowser.assign(document.querySelector('form#issue-form'), issueID, myID);
 }
 
 /**
@@ -1025,11 +1023,11 @@ function addHistoryToMenu() {
 if (isIssuePage) {
     //add buttons
     $(function() {
-        isAssignedToMe = $('#loggedas>a').attr('href') === $('div.assigned-to>div.value>a').attr('href');
+        isAssignedToMe = companionBrowser.assignee(document) === companionBrowser.userId(document);
         myUserLink = $('#loggedas a').attr('href');
         if (!myUserLink) return;
         myID = myUserLink.match(/(\d*)$/i)[0];
-        currentStatus = $('div.status>div.value').html();
+        currentStatus = companionBrowser.statusId(document) ? (Object.values(STATUS).find(s => s.VALUE === companionBrowser.statusId(document))?.TEXT || '') : ($('div.status>div.value').text() || '').trim();
         token = $('meta[name="csrf-token"]').attr('content');
         $buttonsContainer = $('div#content>div.contextual');
         TEXT = ($('a.my-account').text() == 'My account') ? EN_TEXT : RU_TEXT;
@@ -1037,30 +1035,30 @@ if (isIssuePage) {
 
         if (isAssignedToMe) {
             if (canStartProgress()) {
-                addButton(getStartProgressText(), getStartProgressFunction() + '()', 'icon-play');
+                addButton(getStartProgressText(), getStartProgressFunction(), 'icon-play');
             } else if (currentStatus == STATUS.IN_PROGRESS.TEXT) {
                 if (isOnReview()) {
-                    addButton(TEXT.REVIEW_PASSED, 'reviewPassed()', 'icon-good');
+                    addButton(TEXT.REVIEW_PASSED, reviewPassed, 'icon-good');
                     showTimer();
-                    addButton(TEXT.REVIEW_FAILED, 'reviewFailed()', 'icon-bad');
+                    addButton(TEXT.REVIEW_FAILED, reviewFailed, 'icon-bad');
                 } else if (isOnTesting()) {
-                    addButton(TEXT.TEST_PASSED, 'testPassed()', 'icon-good');
+                    addButton(TEXT.TEST_PASSED, testPassed, 'icon-good');
                     showTimer();
-                    addButton(TEXT.TEST_FAILED, 'testFailed()', 'icon-bad');
+                    addButton(TEXT.TEST_FAILED, testFailed, 'icon-bad');
                 } else {
-                    addButton(TEXT.RESOLVE_ISSUE, 'resolveIssue()', 'icon-ok');
+                    addButton(TEXT.RESOLVE_ISSUE, resolveIssue, 'icon-ok');
                     showTimer();
-                    addButton(TEXT.FROZE_ISSUE, 'frozeProgress()', 'icon-froze');
+                    addButton(TEXT.FROZE_ISSUE, frozeProgress, 'icon-froze');
                 }
             } else if (canStartTest()) {
-                addButton(getStartProgressText(), getStartProgressFunction() + '()', 'icon-play', 'glyphicon-play-circle');
+                addButton(getStartProgressText(), getStartProgressFunction(), 'icon-play', 'glyphicon-play-circle');
             } else if (canClose()) {
-                addButton(TEXT.CLOSE_ISSUE, 'closeIssue()', 'icon-lock');
+                addButton(TEXT.CLOSE_ISSUE, closeIssue, 'icon-lock');
             } else if (canDoReview()) {
-                addButton(TEXT.START_REVIEW, 'startReview()', 'icon-play');
+                addButton(TEXT.START_REVIEW, startReview, 'icon-play');
             }
         } else {
-            addButton(TEXT.ASSIGN_TO_ME, 'assignToMe()', 'icon-user');
+            addButton(TEXT.ASSIGN_TO_ME, assignToMe, 'icon-user');
         }
 
         addMoreButton();
