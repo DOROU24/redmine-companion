@@ -1,0 +1,13 @@
+{
+  "name": "redmine-companion",
+  "version": "0.4.0",
+  "private": true,
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/timer.test.cjs",
+    "test:browser": "node tools/build.mjs --fixture && node tools/prepare-fixture.mjs && node tests/browser.mjs --pip"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.3.0
+// @version     0.4.0
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -695,7 +695,7 @@ unsafeWindow.resolveIssueLightBox.onComplete = unsafeWindow.resolveIssueOnComple
 unsafeWindow.resolveIssueLightBox.onClosed = unsafeWindow.resolveIssueOnClosed;
 function resolveIssue() {
     formPrepareToShowInPopup();
-    FIELDS.SPENT_TIME.val(getTimerTime());
+    // Managed timer time is logged via the dedicated Redmine form.
     unsafeWindow.jQuery.fancybox.open(unsafeWindow.resolveIssueLightBox);
 };
 
@@ -740,7 +740,7 @@ unsafeWindow._showReviewResultPopupLightBox = cloneBridge(_showReviewResultPopup
 unsafeWindow._showReviewResultPopupLightBox.afterShow = unsafeWindow._showReviewResultPopupOnComplete;
 unsafeWindow._showReviewResultPopupLightBox.afterClose = unsafeWindow._showReviewResultPopupOnClosed;
 function _showReviewResultPopup(status) {
-    FIELDS.SPENT_TIME.val(getTimerTime());
+    // Managed timer time is logged via the dedicated Redmine form.
     FIELDS.PRIVATE_NOTES.prop('checked', true);
     formPrepareToShowInPopup();
     FIELDS.STATUS.val(status);
@@ -1120,7 +1120,6 @@ exportBridge(formPrepareToShowInPopup, unsafeWindow, {defineAs: "formPrepareToSh
 exportBridge(formReturnToPreviousStateAfterPopupClose, unsafeWindow, {defineAs: "formReturnToPreviousStateAfterPopupClose"});
 exportBridge(insertRtfBfqTable, unsafeWindow, {defineAs: "insertRtfBfqTable"});
 exportBridge(showVersion, unsafeWindow, {defineAs: "showVersion"});
-exportBridge(getApiKey, unsafeWindow, {defineAs: "getApiKey"});
 
 
 unsafeWindow.STATUS = cloneBridge(STATUS, unsafeWindow);
