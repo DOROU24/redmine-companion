@@ -9,9 +9,8 @@
 // @match       https://redmine.oggetto.dev/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
-// @require     https://raw.githubusercontent.com/robcowie/jquery-stopwatch/f1bdae95ace634169b50c4a2565116389668edc9/jquery.stopwatch.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.1.0
+// @version     0.2.0
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -23,6 +22,9 @@
 // Modified for Redmine Companion: metadata, HTTPS resources and local packaging.
 // @run-at document-start
 // ==/UserScript==
+var exportBridge = typeof exportFunction === 'function' ? exportFunction :
+    (fn, target, opts) => { target[opts.defineAs] = fn; };
+var cloneBridge = typeof cloneInto === 'function' ? cloneInto : value => value;
 var zen_CssSrc = GM_getResourceText("zen2_CSS");
 GM_addStyle(zen_CssSrc);
 var select4_CssSrc = GM_getResourceText("select4_CSS");
@@ -432,12 +434,12 @@ var showConfigLightBoxOnComplete = function () {
         });
     }, 0);
 };
-exportFunction(showConfigLightBoxOnComplete, unsafeWindow, {defineAs: "showConfigLightBoxOnComplete"});
+exportBridge(showConfigLightBoxOnComplete, unsafeWindow, {defineAs: "showConfigLightBoxOnComplete"});
 var showConfigLightBoxOnClosed = function () {
     $('#config_form').off('.save_config');
     $('#configFormContainer').hide();
 };
-exportFunction(showConfigLightBoxOnClosed, unsafeWindow, {defineAs: "showConfigLightBoxOnClosed"});
+exportBridge(showConfigLightBoxOnClosed, unsafeWindow, {defineAs: "showConfigLightBoxOnClosed"});
 var showConfigLightBox = {
     'src': '#config_form_block',
     'width': '600',
@@ -445,7 +447,7 @@ var showConfigLightBox = {
     'type': 'inline',
     'caption': TEXT.USER_SETTINGS
 };
-unsafeWindow.showConfigLightBox = cloneInto(showConfigLightBox, unsafeWindow);
+unsafeWindow.showConfigLightBox = cloneBridge(showConfigLightBox, unsafeWindow);
 unsafeWindow.showConfigLightBox.afterShow = unsafeWindow.showConfigLightBoxOnComplete;
 unsafeWindow.showConfigLightBox.afterClose = unsafeWindow.showConfigLightBoxOnClosed;
 function showConfig() {
@@ -471,7 +473,7 @@ function showConfig() {
         unsafeWindow.jQuery.fancybox.open(unsafeWindow.showConfigLightBox);
     }, 500);
 }
-exportFunction(showConfig, unsafeWindow, {defineAs: "showConfig"});
+exportBridge(showConfig, unsafeWindow, {defineAs: "showConfig"});
 
 var showVersionLightBox = {
     'src': '#versionPopup',
@@ -479,7 +481,7 @@ var showVersionLightBox = {
     'height': '200',
     'type': 'inline'
 };
-unsafeWindow.showVersionLightBox = cloneInto(showVersionLightBox, unsafeWindow);
+unsafeWindow.showVersionLightBox = cloneBridge(showVersionLightBox, unsafeWindow);
 
 function showVersion() {
     setTimeout(function () { // to allow inserted content be handled by browser
@@ -496,8 +498,8 @@ function saveVersion() {
     GM_setValue('version_4', 1);
     unsafeWindow.jQuery.fancybox.close();
 }
-exportFunction(saveVersion, unsafeWindow, {defineAs: "saveVersion"});
-exportFunction(showVersion, unsafeWindow, {defineAs: "showVersion"});
+exportBridge(saveVersion, unsafeWindow, {defineAs: "saveVersion"});
+exportBridge(showVersion, unsafeWindow, {defineAs: "showVersion"});
 
 
 
@@ -578,90 +580,22 @@ function isOnTesting() {
  * is Timer started
  * @return bool
  */
-function isTimerStarted() {
-    return localStorage.getItem(timeKey) !== null;
-}
-
-/**
- * Is timer shown
- */
-function isTimerShown() {
-    return $('.timer-btn').length > 0;
-}
-/**
- * Get time diff between current time and stored time
- * @returns {number}
- */
+function isTimerStarted() { return Boolean(companionBrowser.current(issueID)); }
+function isTimerShown() { return isTimerStarted(); }
 function getTimeDiff() {
-    return (new Date().getTime() - parseInt(localStorage.getItem(timeKey), 10));
+    const state = companionBrowser.current(issueID);
+    return state ? CompanionTimer.elapsed(state, Date.now()) : 0;
 }
-/**
- * Start timer
- */
-function startTimer() {
-    var pausedKey = issueID + '_pausedTime';
-    var startTime = new Date().getTime();
-    if (localStorage.getItem(pausedKey)) {
-        startTime -= parseInt(localStorage.getItem(pausedKey), 10);
-        localStorage.removeItem(pausedKey);
-    }
-    localStorage.setItem(timeKey, startTime);
-}
+function startTimer() { return startProgress(); }
+function showTimer() { companionBrowser.init(); }
+function getTimerTime() { return CompanionTimer.hours(getTimeDiff()); }
+function pauseTimer() { companionBrowser.pause(issueID); }
+function stopTimer() { pauseTimer(); }
 
-/**
- * Show timer
- */
-function showTimer() {
-    if (!isTimerStarted()) {
-        return;
-    }
-    var pausedTime = getTimeDiff();
-
-    addButton('<span id="timer-btn" class="timer-btn"></span>', 'logTimerTime()', 'icon-time-add timer');
-    $('.timer-btn').stopwatch({
-        startTime: pausedTime
-    }).stopwatch('start');
-
-}
-/**
- * Get timer's time
- */
-function getTimerTime() {
-    if (!isTimerStarted() || !isTimerShown()) {
-        return '';
-    }
-    var time = getTimeDiff() / 1000 / 60 / 60;
-    return time.toFixed(2);
-}
-
-
-/**
- * Pause timer
- */
-function pauseTimer() {
-    if (!isTimerStarted() || !isTimerShown()) {
-        return;
-    }
-    var pausedTime = 0;
-    pausedTime += getTimeDiff();
-    localStorage.setItem(issueID + '_pausedTime', pausedTime);
-}
-
-/**
- * Stop timer
- */
-function stopTimer() {
-    localStorage.removeItem(timeKey);
-    localStorage.removeItem(issueID + '_pausedTime');
-}
-
-/**
- * Start issue progress
- */
 function startProgress() {
-    FIELDS.STATUS.val(STATUS.IN_PROGRESS.VALUE);
-    $('#issue-form').submit();
-    startTimer();
+    const form = document.querySelector('form#issue-form');
+    if (!form || !navigator.userActivation?.isActive) return;
+    return companionBrowser.start(form, issueID, document.querySelector('.subject h3')?.textContent);
 }
 
 /**
@@ -748,15 +682,15 @@ var resolveIssueOnComplete = function () {
         });
     }, 0);
 };
-exportFunction(resolveIssueOnComplete, unsafeWindow, {defineAs: "resolveIssueOnComplete"});
+exportBridge(resolveIssueOnComplete, unsafeWindow, {defineAs: "resolveIssueOnComplete"});
 var resolveIssueOnClosed = function () {
     formReturnToPreviousStateAfterPopupClose();
     $('#issue-form').off('.resolve');
 };
-exportFunction(resolveIssueOnClosed, unsafeWindow, {defineAs: "resolveIssueOnClosed"});
+exportBridge(resolveIssueOnClosed, unsafeWindow, {defineAs: "resolveIssueOnClosed"});
 var resolveIssueLightBox = defaultLightBoxOptions;
 resolveIssueLightBox.height = 600;
-unsafeWindow.resolveIssueLightBox = cloneInto(resolveIssueLightBox, unsafeWindow);
+unsafeWindow.resolveIssueLightBox = cloneBridge(resolveIssueLightBox, unsafeWindow);
 unsafeWindow.resolveIssueLightBox.onComplete = unsafeWindow.resolveIssueOnComplete;
 unsafeWindow.resolveIssueLightBox.onClosed = unsafeWindow.resolveIssueOnClosed;
 function resolveIssue() {
@@ -794,15 +728,15 @@ var _showReviewResultPopupOnComplete = function () {
         });
     });
 };
-exportFunction(_showReviewResultPopupOnComplete, unsafeWindow, {defineAs: "_showReviewResultPopupOnComplete"});
+exportBridge(_showReviewResultPopupOnComplete, unsafeWindow, {defineAs: "_showReviewResultPopupOnComplete"});
 var _showReviewResultPopupOnClosed = function () {
     $('.jstEditor>.jstElements').hide();
     formReturnToPreviousStateAfterPopupClose();
     $('#issue-form').off('.reviewResult');
 };
-exportFunction(_showReviewResultPopupOnClosed, unsafeWindow, {defineAs: "_showReviewResultPopupOnClosed"});
+exportBridge(_showReviewResultPopupOnClosed, unsafeWindow, {defineAs: "_showReviewResultPopupOnClosed"});
 var _showReviewResultPopupLightBox = defaultLightBoxOptions;
-unsafeWindow._showReviewResultPopupLightBox = cloneInto(_showReviewResultPopupLightBox, unsafeWindow);
+unsafeWindow._showReviewResultPopupLightBox = cloneBridge(_showReviewResultPopupLightBox, unsafeWindow);
 unsafeWindow._showReviewResultPopupLightBox.afterShow = unsafeWindow._showReviewResultPopupOnComplete;
 unsafeWindow._showReviewResultPopupLightBox.afterClose = unsafeWindow._showReviewResultPopupOnClosed;
 function _showReviewResultPopup(status) {
@@ -852,8 +786,8 @@ function testPassed() {
  */
 function frozeProgress() {
     FIELDS.STATUS.val(STATUS.FROZEN.VALUE);
-    $('#issue-form').submit();
     pauseTimer();
+    $('#issue-form').submit();
 }
 
 /**
@@ -868,72 +802,9 @@ function assignToMe() {
  * Log time from timer
  */
 function logTimerTime() {
-    if ($('#log_time_container').length > 0) {
-        return unsafeWindow._showLogTimePopup();
-    } else {
-        $.ajax({
-            url: location.origin + location.pathname + '/time_entries/new',
-            dataType: 'text'
-        }).done(function (data) {
-            $('body').append('<div id="log_time_container"></div>');
-            $('#log_time_container').append($(data).find('#content').children()).hide();
-            $('#new_time_entry #time_entry_issue_id').parent().hide();
-            $('#new_time_entry input[type=submit]:first').addClass('btn btn-primary').val('Log Time');
-            $('#new_time_entry input[type=submit]:last').hide();
-            setTimeout(function () {
-                $('#new_time_entry #time_entry_activity_id').val(getDefaultActivity());
-            }, 0);
-            $('#new_time_entry #time_entry_custom_field_values_12').val(TIME_TYPE.REGULAR);
-            // initialize datepicker (copied from redmine source)
-            var datepickerOptions = {
-                dateFormat: 'yy-mm-dd',
-                firstDay: 0,
-                showOn: 'button',
-                buttonImageOnly: true,
-                buttonImage: '/images/calendar.png?1370089946',
-                showButtonPanel: true,
-                showWeek: true,
-                showOtherMonths: true,
-                selectOtherMonths: true
-            };
-            unsafeWindow.$('#time_entry_spent_on').datepicker(datepickerOptions);
-            unsafeWindow._showLogTimePopup();
-        });
-    }
-
+    companionBrowser.finish(issueID).catch(error => companionBrowser.notify(error.message));
 }
-
-/**
- * Show log time popup
- * @private
- */
-var _showLogTimePopupOnComplete = function () {
-    setTimeout(function () {
-        $('#new_time_entry #time_entry_hours').val(getTimerTime());
-    }, 0);
-    $('#new_time_entry').on('submit.log_time', function () {
-        stopTimer();
-        startTimer();
-    });
-};
-exportFunction(_showLogTimePopupOnComplete, unsafeWindow, {defineAs: "_showLogTimePopupOnComplete"});
-var _showLogTimePopupOnClosed = function () {
-    $('#new_time_entry').off('.log_time');
-    $('#log_time_container').hide();
-};
-exportFunction(_showLogTimePopupOnClosed, unsafeWindow, {defineAs: "_showLogTimePopupOnClosed"});
-var _showLogTimePopupLightBox = {
-    'src': '#log_time_container',
-    'width': '600',
-    'height': '650'
-};
-unsafeWindow._showLogTimePopupLightBox = cloneInto(_showLogTimePopupLightBox, unsafeWindow);
-unsafeWindow._showLogTimePopupLightBox.afterShow = unsafeWindow._showLogTimePopupOnComplete;
-unsafeWindow._showLogTimePopupLightBox.afterClose = unsafeWindow._showLogTimePopupOnClosed;
-function _showLogTimePopup() {
-    $('#log_time_container').show();
-    unsafeWindow.jQuery.fancybox.open(unsafeWindow._showLogTimePopupLightBox);
-}
+function _showLogTimePopup() { return logTimerTime(); }
 
 /**
  * Close issue
@@ -1122,67 +993,41 @@ function _parseRedmineHours(data) {
     return 0;
 }
 
+let companionApiKey;
 async function getApiKey() {
-    if (GM_getValue('api_key')) {
-        return GM_getValue('api_key');
-    }
+    if (companionApiKey) return companionApiKey;
     let resp = await unsafeWindow.jQuery.ajax({
         url: '/my/api_key',
 
     });
     const apiKey = resp.match(/<pre>([a-z0-9]{40})<\/pre>/i);
-    GM_setValue('api_key', apiKey[1]);
-    return apiKey[1];
+    if (!apiKey) throw Error('Redmine API key unavailable');
+    return companionApiKey = apiKey[1];
 }
 
 function logIssueHistory() {
-    let history = GM_getValue('issue_history', []);
-    history = history.filter(function(item) {
-        return item.issueID != issueID;
-    });
-    history.unshift({
-        'project': document.getElementsByTagName('h1')[0].innerText,
-        'issueID': issueID,
-        'name': document.getElementsByClassName('subject')[0].getElementsByTagName('h3')[0].innerText,
-        'tracker': document.getElementsByTagName('h2')[0].innerText,
-        'link': window.location.origin + window.location.pathname,
-        'trackerClass': document.getElementsByClassName('issue')[0].className.match(/(tracker-[\d])/im)[0]
-    });
-    history.slice(0, 12);
-    GM_setValue('issue_history', history);
+    const key = 'companion_recent_issue_ids';
+    const ids = GM_getValue(key, []).filter(id => id !== issueID && /^[1-9]\\d*$/.test(id));
+    GM_setValue(key, [issueID, ...ids].slice(0,10));
 }
 function addHistoryToMenu() {
-    let history = GM_getValue('issue_history', []);
-    history = history.filter(function(item) {
-        return item.issueID != issueID;
-    });
-    let output = '<ul class="menu-children">';
-
-    for (let i = 0; i < Math.min(history.length, 10); i++) {
-        let item = history[i];
-        output += '<li class="issue ' + item.trackerClass + '">';
-        output += '<a href="' + item.link + '">';
-
-        output += item.name;
-        output += '</br>';
-
-        output += '<span class="id">' + item.issueID + '</span><span class="project">';
-        output += item.project;
-        output += '</span>';
-        output += '</a>';
-        output +='</li>';
-
+    const list = $('<ul class="menu-children">');
+    for (const id of GM_getValue('companion_recent_issue_ids', [])) {
+        if (id !== issueID && /^[1-9]\\d*$/.test(id)) {
+            list.append($('<li>').append($('<a>').attr('href','/issues/'+id).text('#'+id)));
+        }
     }
-    output += '</ul>';
-    $('#main-menu a.issues').parent().append(output);
+    if (list.children().length) $('#main-menu a.issues').parent().append(list);
 }
+
 
 
 if (isIssuePage) {
     //add buttons
     $(function() {
-        isAssignedToMe = ($('#loggedas>a').attr('href').match(/\/(\d+)$/)[1] == $('div.assigned-to>div.value>a').attr('href').match(/\/(\d+)$/)[1]);
+        isAssignedToMe = $('#loggedas>a').attr('href') === $('div.assigned-to>div.value>a').attr('href');
         myUserLink = $('#loggedas a').attr('href');
+        if (!myUserLink) return;
         myID = myUserLink.match(/(\d*)$/i)[0];
         currentStatus = $('div.status>div.value').html();
         token = $('meta[name="csrf-token"]').attr('content');
@@ -1251,34 +1096,34 @@ if (!GM_getValue('version_4') && isIssuePage) {
 }
 
 GM_registerMenuCommand("Preferences…", unsafeWindow.showConfig, "C");
-exportFunction(assignToMe, unsafeWindow, {defineAs: "assignToMe"});
-exportFunction(startProgress, unsafeWindow, {defineAs: "startProgress"});
-exportFunction(startTesting, unsafeWindow, {defineAs: "startTesting"});
-exportFunction(testFailed, unsafeWindow, {defineAs: "testFailed"});
-exportFunction(testPassed, unsafeWindow, {defineAs: "testPassed"});
-exportFunction(frozeProgress, unsafeWindow, {defineAs: "frozeProgress"});
-exportFunction(continueProgress, unsafeWindow, {defineAs: "continueProgress"});
-exportFunction(resolveIssue, unsafeWindow, {defineAs: "resolveIssue"});
-exportFunction(startReview, unsafeWindow, {defineAs: "startReview"});
-exportFunction(reviewPassed, unsafeWindow, {defineAs: "reviewPassed"});
-exportFunction(reviewFailed, unsafeWindow, {defineAs: "reviewFailed"});
-exportFunction(_showReviewResultPopup, unsafeWindow, {defineAs: "_showReviewResultPopup"});
-exportFunction(startTimer, unsafeWindow, {defineAs: "startTimer"});
-exportFunction(stopTimer, unsafeWindow, {defineAs: "stopTimer"});
-exportFunction(isTimerStarted, unsafeWindow, {defineAs: "isTimerStarted"});
-exportFunction(isTimerShown, unsafeWindow, {defineAs: "isTimerShown"});
-exportFunction(getTimerTime, unsafeWindow, {defineAs: "getTimerTime"});
-exportFunction(getTimeDiff, unsafeWindow, {defineAs: "getTimeDiff"});
-exportFunction(logTimerTime, unsafeWindow, {defineAs: "logTimerTime"});
-exportFunction(_showLogTimePopup, unsafeWindow, {defineAs: "_showLogTimePopup"});
-exportFunction(formPrepareToShowInPopup, unsafeWindow, {defineAs: "formPrepareToShowInPopup"});
-exportFunction(formReturnToPreviousStateAfterPopupClose, unsafeWindow, {defineAs: "formReturnToPreviousStateAfterPopupClose"});
-exportFunction(insertRtfBfqTable, unsafeWindow, {defineAs: "insertRtfBfqTable"});
-exportFunction(showVersion, unsafeWindow, {defineAs: "showVersion"});
-exportFunction(getApiKey, unsafeWindow, {defineAs: "getApiKey"});
+exportBridge(assignToMe, unsafeWindow, {defineAs: "assignToMe"});
+exportBridge(startProgress, unsafeWindow, {defineAs: "startProgress"});
+exportBridge(startTesting, unsafeWindow, {defineAs: "startTesting"});
+exportBridge(testFailed, unsafeWindow, {defineAs: "testFailed"});
+exportBridge(testPassed, unsafeWindow, {defineAs: "testPassed"});
+exportBridge(frozeProgress, unsafeWindow, {defineAs: "frozeProgress"});
+exportBridge(continueProgress, unsafeWindow, {defineAs: "continueProgress"});
+exportBridge(resolveIssue, unsafeWindow, {defineAs: "resolveIssue"});
+exportBridge(startReview, unsafeWindow, {defineAs: "startReview"});
+exportBridge(reviewPassed, unsafeWindow, {defineAs: "reviewPassed"});
+exportBridge(reviewFailed, unsafeWindow, {defineAs: "reviewFailed"});
+exportBridge(_showReviewResultPopup, unsafeWindow, {defineAs: "_showReviewResultPopup"});
+exportBridge(startTimer, unsafeWindow, {defineAs: "startTimer"});
+exportBridge(stopTimer, unsafeWindow, {defineAs: "stopTimer"});
+exportBridge(isTimerStarted, unsafeWindow, {defineAs: "isTimerStarted"});
+exportBridge(isTimerShown, unsafeWindow, {defineAs: "isTimerShown"});
+exportBridge(getTimerTime, unsafeWindow, {defineAs: "getTimerTime"});
+exportBridge(getTimeDiff, unsafeWindow, {defineAs: "getTimeDiff"});
+exportBridge(logTimerTime, unsafeWindow, {defineAs: "logTimerTime"});
+exportBridge(_showLogTimePopup, unsafeWindow, {defineAs: "_showLogTimePopup"});
+exportBridge(formPrepareToShowInPopup, unsafeWindow, {defineAs: "formPrepareToShowInPopup"});
+exportBridge(formReturnToPreviousStateAfterPopupClose, unsafeWindow, {defineAs: "formReturnToPreviousStateAfterPopupClose"});
+exportBridge(insertRtfBfqTable, unsafeWindow, {defineAs: "insertRtfBfqTable"});
+exportBridge(showVersion, unsafeWindow, {defineAs: "showVersion"});
+exportBridge(getApiKey, unsafeWindow, {defineAs: "getApiKey"});
 
 
-unsafeWindow.STATUS = cloneInto(STATUS, unsafeWindow);
-unsafeWindow.ACTIVITIES = cloneInto(ACTIVITIES, unsafeWindow);
-unsafeWindow.ROLES = cloneInto(ROLES, unsafeWindow);
-unsafeWindow.FIELDS = cloneInto(FIELDS, unsafeWindow);
+unsafeWindow.STATUS = cloneBridge(STATUS, unsafeWindow);
+unsafeWindow.ACTIVITIES = cloneBridge(ACTIVITIES, unsafeWindow);
+unsafeWindow.ROLES = cloneBridge(ROLES, unsafeWindow);
+unsafeWindow.FIELDS = cloneBridge(FIELDS, unsafeWindow);

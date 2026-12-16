@@ -1,0 +1,48 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const t = require('../src/timer-core.js');
+const item={issue:'123',id:'local-test',title:'Синтетическая задача'};
+test('pause is excluded, even across a reload', () => {
+  const running=t.step(null,'start',1000,item);
+  const restored=JSON.parse(JSON.stringify(t.step(running,'pause',5000,item)));
+  assert.equal(t.elapsed(restored,9500),4000);
+  const resumed=t.step(restored,'resume',9500,item);
+  const ready=t.step(resumed,'finish',11500,item);
+  assert.equal(ready.ms,6000);
+  assert.equal(t.elapsed(ready,12000),6000);
+});
+test('failed or ambiguous logging preserves time, success clears it', () => {
+  const ready=t.step(t.step(null,'start',0,item),'finish',80000,item);
+  const pending=t.step(ready,'uncertain',81000,item);
+  assert.equal(pending.ms,80000);
+  assert.throws(()=>t.step(pending,'resume',82000,item));
+  assert.deepEqual(t.step(pending,'retryAfterReview',82000,item),ready);
+  assert.equal(t.step(pending,'saved',83000,item),null);
+});
+test('invalid actions and a second active issue are rejected', () => {
+  const s=t.step(null,'start',0,item);
+  assert.throws(()=>t.step(s,'start',100,item));
+  assert.throws(()=>t.step(s,'finish',100,{id:'other'}));
+  assert.equal(t.elapsed(s,0),0);
+  assert.equal(t.hours(3600000), '1.00');
+});
+test('shared storage and lock serialize concurrent tabs; account is isolated', async () => {
+  const values=new Map();
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  let queue=Promise.resolve();
+  const locks={request:(key,fn)=>{const job=queue.then(fn); queue=job.catch(()=>{}); return job;}};
+  let now=0;
+  const make=user=>t.store(storage,locks,user,{now:()=>now});
+  const a=make('11'),b=make('11'),c=make('12');
+  const results=await Promise.allSettled([a.lock(l=>l.update('start',item)),b.lock(l=>l.update('start',item))]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  now=1200;
+  await b.lock(l=>l.update('pause',item));
+  assert.equal(a.read().ms,1200);
+  assert.equal(c.read(),null);
+});
+test('malformed state is not overwritten', async () => {
+  const storage={getItem:()=>'{',setItem:()=>assert.fail(),removeItem:()=>assert.fail()};
+  const tab=t.store(storage,{request:async (key,fn)=>fn()},'9');
+  await assert.rejects(tab.lock(l=>l.update('start',item)));
+});
