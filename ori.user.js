@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.4.3
+// @version     0.4.4
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -594,9 +594,8 @@ function pauseTimer() { companionBrowser.pause(issueID); }
 function stopTimer() { pauseTimer(); }
 
 function startProgress() {
-    const form = document.querySelector('form#issue-form');
-    if (!form || !navigator.userActivation?.isActive) return;
-    return companionBrowser.start(form, issueID, document.querySelector('.subject h3')?.textContent);
+    if (!navigator.userActivation?.isActive) return;
+    return companionBrowser.start(issueID, document.querySelector('.subject h3')?.textContent);
 }
 
 /**
@@ -1038,16 +1037,10 @@ if (isIssuePage) {
         TEXT = ($('a.my-account').text() == 'My account') ? EN_TEXT : RU_TEXT;
 
 
+        const timerLink = addButton(TEXT === EN_TEXT ? 'Start timer' : 'Запустить таймер', startProgress, 'icon-play');
+        if (timerLink) companionBrowser.bindStart(timerLink);
         if (isAssignedToMe) {
-            if (canStartProgress()) {
-                addButton(getStartProgressText(), getStartProgressFunction(), 'icon-play');
-            } else if (currentStatus == STATUS.IN_PROGRESS.TEXT) {
-                // A discarded or logged session leaves the issue In Progress.
-                // Re-start locally, without another Redmine status change.
-                const timerLink = addButton('Запустить таймер', () => {
-                    companionBrowser.start(null, issueID, document.querySelector('.subject h3')?.textContent);
-                }, 'icon-play');
-                if (timerLink) companionBrowser.bindStart(timerLink);
+            if (currentStatus == STATUS.IN_PROGRESS.TEXT) {
                 if (isOnReview()) {
                     addButton(TEXT.REVIEW_PASSED, reviewPassed, 'icon-good');
                     showTimer();
@@ -1061,12 +1054,8 @@ if (isIssuePage) {
                     showTimer();
                     addButton(TEXT.FROZE_ISSUE, frozeProgress, 'icon-froze');
                 }
-            } else if (canStartTest()) {
-                addButton(getStartProgressText(), getStartProgressFunction(), 'icon-play', 'glyphicon-play-circle');
             } else if (canClose()) {
                 addButton(TEXT.CLOSE_ISSUE, closeIssue, 'icon-lock');
-            } else if (canDoReview()) {
-                addButton(TEXT.START_REVIEW, startReview, 'icon-play');
             }
         } else {
             addButton(TEXT.ASSIGN_TO_ME, assignToMe, 'icon-user');

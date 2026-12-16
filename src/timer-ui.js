@@ -367,37 +367,24 @@ const companionBrowser = (() => {
     } catch (error) { notify(error.message || 'Не удалось назначить задачу'); }
     finally { assigning = false; }
   }
-  async function start(form, issue, title) {
+  async function start(issue, title) {
     if (starting) return;
     starting = true;
     let reserved;
     try {
       if (!storage || !/^[1-9]\d*$/.test(issue)) throw Error('Проверь задачу и вход в Redmine');
       const prior = storage.read();
-      if (prior?.issue === issue && (!form || prior.phase !== 'paused')) { openHost(); return; }
+      if (prior?.issue === issue) { openHost(); return; }
       if (prior && prior.issue !== issue) throw Error('Сначала заверши таймер по задаче #' + prior.issue);
-      if (!form && (statusId(document) !== 2 || assignee(document) !== user())) throw Error('Проверь статус и исполнителя задачи.');
       reserved = reserveHost();
       await storage.lock(async t => {
         const s = t.get();
         if (s?.id !== prior?.id || s?.phase !== prior?.phase) throw Error('Таймер уже изменился в другой вкладке');
-        if (form) {
-          const { response, page } = await submit(form, { path: new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[status_id]':'2'} });
-          if (!response.ok || !response.redirected || new URL(response.url).pathname !== issuePath(issue) ||
-            errors(page) || statusId(page) !== 2) {
-            throw Error('Redmine не подтвердил In Progress. Таймер не запущен, проверь статус задачи.');
-          }
-        }
         note = '';
-        if (s) t.update('resume',s);
-        else t.update('start',{issue,title,id:crypto.randomUUID()});
+        t.update('start',{issue,title,id:crypto.randomUUID()});
       });
       inline = !showHost(reserved);
       if (inline) notify(fallbackMessage);
-      if (form) {
-        if (inline) sessionStorage.setItem(storage.key + ':inline','1');
-        location.assign(issuePath(issue));
-      }
     } catch (error) {
       try { if (reserved?.fresh && reserved.target.location.href === 'about:blank') reserved.target.close(); } catch {}
       notify(error.message || 'Не удалось начать работу');

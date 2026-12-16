@@ -47,8 +47,7 @@ const server=createServer(async (req,res)=>{
       assigned=true;return redirect(issue);
     }
     startCount++;
-    if(!body.includes('name="issue[status_id]"\r\n\r\n2') || startCount===1) return reply(html('','<div id="errorExplanation">Отказ</div>'),'text/html',422);
-    status='В работе';return redirect(issue);
+    return reply(html('','<div id="errorExplanation">Unexpected status write</div>'),'text/html',422);
   }
   if(req.url===issue)return reply(issuePage());
   if(req.url===form)return reply(entryPage());
@@ -84,7 +83,7 @@ try {
   await panel(page).getByText(/не подтвердил назначение/).waitFor();
   assert.equal(assigned,false);
   await assign.click();
-  await page.getByRole('link',{name:'Начать работу',exact:true}).waitFor();
+  await page.getByRole('link',{name:'Запустить таймер',exact:true}).waitFor();
   assert.equal(assigned,true);
   assert.equal(assignCount,2);
   assert.equal(await panel(other).isVisible(),false);
@@ -99,16 +98,12 @@ try {
   const preview=async(p,name)=>{
     if (previewMode) await panel(p).screenshot({path:'dist/'+name+'.png'});
   };
-  const start=page.getByRole('link',{name:'Начать работу',exact:true});
-  await start.click();
-  await panel(page).getByText(/не подтвердил/).waitFor();
-  assert.equal(await panel(other).isVisible(),false);
-  assert.equal(ctx.pages().length,2);
+  const start=page.getByRole('link',{name:'Запустить таймер',exact:true});
   let host=await popup(start);
   await button(host,'Пауза').waitFor();
   await launch(other).waitFor();
   await launch(page).waitFor();
-  assert.equal(startCount,2);
+  assert.equal(startCount,0);
   assert.equal(await page.url(),base+issue);
   assert.match(await panel(host).innerText(),previewMode ? /Проверить форму обратной связи/ : /Синтетическая задача <img>/);
   assert.equal(await page.getByRole('link',{name:'Запустить таймер',exact:true}).isVisible(),false);
@@ -164,8 +159,8 @@ try {
   await stale.close();
   await host.close();
   assert.equal(logCount,0);
-  assert.equal(startCount,2);
-  assert.equal(status,'В работе');
+  assert.equal(startCount,0);
+  assert.equal(status,'открыто');
   console.log('DISCARD_OK: cancel, Escape, confirm, old form blocked, no extra POST');
   await page.goto(base+issue);
   const restart=page.getByRole('link',{name:'Запустить таймер',exact:true});
@@ -180,7 +175,7 @@ try {
   await panel(page).getByRole('link',{name:'Открыть форму в новой вкладке'}).waitFor();
   await page.evaluate(()=>{window.open=window.originalOpen});
   host=await popup(button(page,'Открыть окно'));
-  assert.equal(startCount,2);
+  assert.equal(startCount,0);
   assert.equal(logCount,0);
   console.log('FALLBACK_OK: restart without status POST, popup blocked, recovery');
   const entry=await popup(button(host,'К списанию'));
@@ -212,5 +207,5 @@ try {
   assert.deepEqual(errors,[]);
   assert.equal(profileReads > 0,customHeader);
   if (customHeader) console.log('PROFILE_OK: own account resolved without a profile link in the page header');
-  console.log('BROWSER_OK: confirmed start, 2 tabs, reload, pause, failure/ambiguity, successful manual log');
+  console.log('BROWSER_OK: local start without a status write, 2 tabs, reload, pause, failure/ambiguity, successful manual log');
 } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }
