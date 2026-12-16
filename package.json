@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node --test tests/timer.test.cjs",
+    "test": "node --test tests/*.test.cjs",
     "test:browser": "node tools/build.mjs --fixture && node tools/prepare-fixture.mjs && node tests/browser.mjs"
   },
   "devDependencies": {
