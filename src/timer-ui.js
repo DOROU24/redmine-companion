@@ -323,6 +323,70 @@ const companionBrowser = (() => {
     } catch (error) { notify(error.message || 'Не удалось назначить задачу'); }
     finally { assigning = false; }
   }
+  function progressTarget(form) {
+    const select = form?.querySelector('#issue_status_id, select[name="issue[status_id]"]');
+    if (!select || select.matches(':disabled')) return null;
+    const matches = [...select.options].filter(o =>
+      !o.matches(':disabled') && /^[1-9]\d*$/.test(o.value) &&
+      /^(in progress|в работе|в процессе)$/iu.test(o.textContent.trim()));
+    return matches.length === 1 ? matches[0].value : null;
+  }
+  async function take(form, issue, title) {
+    if (starting) return false;
+    starting = true;
+    const wasOpen = pip && !pip.closed;
+    let display;
+    try {
+      if (!storage || !/^[1-9]\d*$/.test(issue)) throw Error('Проверь задачу и вход в Redmine');
+      const target = progressTarget(form);
+      if (!target || statusId(document) === Number(target)) throw Error('Redmine не предлагает переход «В работе» из текущего состояния.');
+      const prior=storage.read();
+      if (prior && prior.issue!==issue) throw Error('Сначала заверши таймер по задаче #'+prior.issue);
+      const oldStatus = statusId(document);
+      const lockVersion = form.querySelector('input[name="issue[lock_version]"], input[name=lock_version]');
+      const oldLock = lockVersion?.value;
+      note = '';
+      display = openPip().then(()=>null,error=>error);
+      await storage.lock(async t => {
+        const current=t.get();
+        if (current && current.issue!==issue) throw Error('В другой вкладке уже запущен таймер по задаче #'+current.issue);
+        const {response,page}=await submit(form,{
+          path:new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[status_id]':target}
+        });
+        if (!response.ok || !response.redirected || new URL(response.url).pathname!==issuePath(issue) ||
+            errors(page) || !page.querySelector('#content div.issue') || statusId(page)!==Number(target)) {
+          throw Error('Redmine не подтвердил переход «В работе». Проверь статус задачи. Новый таймер не запущен.');
+        }
+        // Keep the original document and any unsent comment. Refresh only the
+        // displayed status and the unchanged status input/optimistic lock.
+        const actual=page.querySelector('div.status > div.value')?.textContent?.trim();
+        const label=document.querySelector('div.status > div.value');
+        if (label && actual) label.textContent=actual;
+        const card=document.querySelector('#content div.issue');
+        if (card?.classList.contains('status-'+oldStatus)) card.classList.replace('status-'+oldStatus,'status-'+target);
+        const field=form.querySelector('select[name="issue[status_id]"], #issue_status_id');
+        if (field && field.value===String(oldStatus)) field.value=target;
+        const newLock=page.querySelector('form#issue-form input[name="issue[lock_version]"], form#issue-form input[name=lock_version]')?.value;
+        if (lockVersion?.value===oldLock && /^\d+$/.test(oldLock ?? '') && Number(newLock)===Number(oldLock)+1) {
+          lockVersion.value=newLock;
+        }
+        if (!current) {
+          try { t.update('start',{issue,title,id:crypto.randomUUID()}); }
+          catch { throw Error('Статус изменён, но таймер не сохранён. Проверь локальное хранилище браузера.'); }
+        }
+      });
+      const error=await display;
+      if (error) notify(error.message);
+      return true;
+    } catch (error) {
+      if (display && !wasOpen) await display;
+      if (!wasOpen && pip && !pip.closed) {
+        try { if (!storage.read()) pip.close(); } catch {}
+      }
+      notify(error.message || 'Не удалось взять задачу в работу');
+      return false;
+    } finally { starting=false; render(); }
+  }
   async function start(issue, title) {
     if (starting) return;
     starting = true;
@@ -452,5 +516,5 @@ const companionBrowser = (() => {
   }
   document.addEventListener('DOMContentLoaded',ready,{once:true});
   if (document.readyState !== 'loading') ready();
-  return {bindStart,init,ready,start,assign,userId,assignee,statusId,current,pause,finish,notify};
+  return {bindStart,init,ready,start,assign,take,progressTarget,userId,assignee,statusId,current,pause,finish,notify};
 })();

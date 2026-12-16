@@ -11,15 +11,15 @@ const form=issue+'/time_entries/new';
 const previewMode=process.argv.includes('--preview');
 const customHeader=process.argv.includes('--custom-header');
 let profileReads=0;
-let status='открыто', assigned=false, assignCount=0, startCount=0, logCount=0, outcome='reject', spent='';
+let status='открыто', statusId=1, assigned=false, assignCount=0, startCount=0, takeCount=0, logCount=0, outcome='reject', spent='';
 const html=(main,flash='') => '<!doctype html><meta charset="utf-8"><title>Redmine — локальный стенд</title>'+
   '<meta name="csrf-token" content="synthetic-only">'+(customHeader ? '<header><span>Тестовая шапка</span></header>' : '<div id="loggedas"><a href="/users/7">Test</a></div>')+
   '<a class="my-account">Моя учётная запись</a><div id="content">'+flash+main+'</div>'+
   '<script src="/jquery.js"></script><script src="/select2.js"></script><script src="/shim.js"></script>'+
   '<script src="/companion.js"></script>';
-const issuePage=()=>html('<div class="contextual"></div><div class="issue tracker-1"><div class="subject"><h3>'+(previewMode?'Проверить форму обратной связи':'Синтетическая задача &lt;img&gt;')+'</h3></div>'+
+const issuePage=()=>html('<div class="contextual"></div><div class="issue tracker-1 status-'+statusId+'"><div class="subject"><h3>'+(previewMode?'Проверить форму обратной связи':'Синтетическая задача &lt;img&gt;')+'</h3></div>'+
   '<div class="status"><div class="value">'+status+'</div></div><div class="assigned-to"><div class="value"><a href="/users/'+(assigned?'7':'8')+'">Test</a></div></div></div>'+
-  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><div id="update"></div><select name="issue[status_id]" id="issue_status_id"><option value="1">New</option><option value="2">In Progress</option></select></form>');
+  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><div id="update"></div><select name="issue[status_id]" id="issue_status_id"><option value="1"' + (statusId===1?' selected':'') + '>New</option><option value="2"' + (statusId===2?' selected':'') + '>In Progress</option></select></form>');
 const entryPage=(error='')=>html('<form id="new_time_entry" method="POST" action="'+issue+'/time_entries">'+
   '<label>Hours <input id="time_entry_hours" name="time_entry[hours]" required></label>'+
   '<button>Списать в Redmine</button></form>',error);
@@ -45,6 +45,12 @@ const server=createServer(async (req,res)=>{
       assignCount++;
       if(assignCount===1)return reply(html('','<div id="errorExplanation">Отказ</div>'),'text/html',422);
       assigned=true;return redirect(issue);
+    }
+    if (body.includes('name="issue[status_id]"\r\n\r\n2')) {
+      assert.ok(!body.includes('name="issue[notes]"') && !body.includes('name="issue[assigned_to_id]"') && !body.includes('name="time_entry[hours]"'));
+      takeCount++;
+      if (takeCount === 1) return reply(html('','<div id="errorExplanation">Отказ</div>'),'text/html',422);
+      status='В работе';statusId=2;return redirect(issue);
     }
     startCount++;
     return reply(html('','<div id="errorExplanation">Unexpected status write</div>'),'text/html',422);
@@ -270,6 +276,22 @@ try {
   assert.equal(logCount,3); assert.ok(Number(spent) >= 0.01);
   assert.equal(await state(other),null);
   await fill(page).waitFor({state:'hidden'});
+  await page.goto(base+issue);
+  assert.equal(takeCount,0);
+  const take=page.getByRole('link',{name:'Взять в работу',exact:true});
+  await take.click();
+  await panel(page).getByText(/не подтвердил переход/).waitFor();
+  assert.equal(await state(page),null);
+  assert.equal(statusId,1);
+  pip=await pipOf(page,take);
+  assert.equal(statusId,2);
+  assert.equal(takeCount,2);
+  assert.equal(startCount,0);
+  assert.equal(logCount,3);
+  assert.equal(await page.locator('textarea[name="issue[notes]"]').inputValue(),'draft not for submission');
+  assert.equal(await page.locator('select#issue_status_id').inputValue(),'2');
+  await take.waitFor({state:'hidden'});
+  console.log('TAKE_OK: only explicit status submit, preserves draft, refusal and success');
   assert.deepEqual(errors,[]);
   assert.equal(profileReads > 0,customHeader);
   if (customHeader) console.log('PROFILE_OK: own account resolved without a profile link in the page header');

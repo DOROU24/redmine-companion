@@ -1039,6 +1039,17 @@ if (isIssuePage) {
 
         const timerLink = addButton(TEXT === EN_TEXT ? 'Start timer' : 'Запустить таймер', startProgress, 'icon-play');
         if (timerLink) companionBrowser.bindStart(timerLink);
+        const issueForm=document.querySelector('form#issue-form');
+        const target=companionBrowser.progressTarget(issueForm);
+        if (target && Number(target)!==companionBrowser.statusId(document)) {
+            const takeLink=addButton(TEXT===EN_TEXT ? 'Take into progress' : 'Взять в работу', async () => {
+                if (await companionBrowser.take(issueForm, issueID, document.querySelector('.subject h3')?.textContent)) {
+                    takeLink.remove();
+                    currentStatus = STATUS.IN_PROGRESS.TEXT;
+                }
+            }, 'icon-play');
+            if (takeLink) takeLink.title='Перевести задачу в работу и запустить таймер без назначения и списания';
+        }
         if (isAssignedToMe) {
             if (currentStatus == STATUS.IN_PROGRESS.TEXT) {
                 if (isOnReview()) {
