@@ -10,7 +10,7 @@ const issue='/issues/123';
 const form=issue+'/time_entries/new';
 const previewMode=process.argv.includes('--preview');
 const customHeader=process.argv.includes('--custom-header');
-let profileReads=0;
+let profileReads=0, activityCount=0, reportMode='ok';
 let status='открыто', statusId=1, assigned=false, assignCount=0, startCount=0, takeCount=0, logCount=0, outcome='reject', spent='';
 const html=(main,flash='') => '<!doctype html><meta charset="utf-8"><title>Redmine — локальный стенд</title>'+
   '<meta name="csrf-token" content="synthetic-only">'+(customHeader ? '<header><span>Тестовая шапка</span></header>' : '<div id="loggedas"><a href="/users/7">Test</a></div>')+
@@ -34,7 +34,67 @@ const server=createServer(async (req,res)=>{
     profileReads++;
     return reply(html('<table class="issue-report"><tr><td><a href="/issues?author_id=7">Profile report</a></td></tr></table>'));
   }
-  if(req.url==='/my/api_key')return reply('<pre>'+ 'a'.repeat(40)+'</pre>');
+  const url = new URL(req.url,base);
+  const key='a'.repeat(40);
+  if (req.url==='/my/api_key') {
+    if (reportMode==='unauthorized') return reply('<p>Вход</p>','text/html',401);
+    return reply('<pre>'+key+'</pre>');
+  }
+  if (url.pathname==='/users/current.json') {
+    assert.equal(req.headers['x-redmine-api-key'],key);
+    return reply(JSON.stringify({user:{id:reportMode==='wrong-user'?8:7}}),'application/json');
+  }
+  if (url.pathname==='/activity') {
+    assert.equal(req.headers['x-redmine-api-key'],undefined);
+    assert.equal(url.searchParams.get('user_id'),'7');
+    assert.equal(url.searchParams.get('show_issues'),'1');
+    activityCount++;
+    const second=url.searchParams.get('from')==='2026-01-01';
+    const baseLink='/activity?user_id=7&amp;show_issues=1&amp;from=';
+    return reply(html('<div id="activity"><dl>'+
+      '<dt class="issue-note me"><a href="/issues/987#change-55">Задача с комментарием</a></dt><dd><span class="author"><a href="/users/7">Я</a></span></dd>'+
+      '<dt><a href="/issues/321#change-6">Чужая задача</a></dt><dd><span class="author"><a href="/users/8">Другой пользователь</a></span></dd></dl></div>'+
+      '<li class="previous page"><a href="'+baseLink+(second?'2025-12-01':'2026-01-01')+'">Предыдущая</a></li>'));
+  }
+  const project={id:1,name:'Синтетический проект'};
+  const created={id:123,project,author:{id:7},subject:'Регистрация инцидента',created_on:'2026-01-01T10:00:00Z'};
+  const ownNotes=[
+    {id:55,user:{id:7},created_on:'2026-01-01T12:00:00Z',notes:'Проверен сценарий оплаты.',details:[{property:'attr',name:'status_id',old_value:'1',new_value:'2'}]},
+    {id:56,user:{id:7},created_on:'2026-01-01T13:00:00Z',notes:'Внутренний черновой комментарий.',private_notes:true,details:[]},
+    {id:57,user:{id:8},created_on:'2026-01-01T13:00:00Z',notes:'Чужой текст.',details:[]},
+    {id:58,user:{id:7},created_on:'2026-01-02T13:00:00Z',notes:'За пределами периода.',details:[]}
+  ];
+  if (url.pathname==='/issues.json') {
+    assert.equal(req.headers['x-redmine-api-key'],key);
+    assert.equal(url.searchParams.get('author_id'),'7');
+    assert.equal(url.searchParams.get('status_id'),'*');
+    return reply(JSON.stringify({issues:[created,{...created,id:321,author:{id:9}}],offset:0,total_count:2}), 'application/json');
+  }
+  if (url.pathname==='/issue_statuses.json') {
+    return reply(JSON.stringify({issue_statuses:[{id:1,name:'Открыто'},{id:2,name:'В работе'}]}),'application/json');
+  }
+  if (url.pathname==='/issues/987' && url.searchParams.get('tab')==='history') {
+    return reply(html('<div id="change-55"><div id="note-4">Мой комментарий</div></div><div id="change-56"><div id="note-5">Внутренний</div></div>'));
+  }
+  if (url.pathname==='/issues/987.json' || url.pathname==='/issues/123.json') {
+    assert.equal(req.headers['x-redmine-api-key'],key);
+    assert.equal(url.searchParams.get('include'),'journals');
+    if (reportMode==='partial' && url.pathname==='/issues/987.json') return reply('{}','application/json',403);
+    const issue=url.pathname==='/issues/987.json'
+      ? {id:987,project,subject:'Проверка оплаты',author:{id:8},journals:ownNotes} : {...created,journals:[]};
+    return reply(JSON.stringify({issue}),'application/json');
+  }
+  if (url.pathname==='/time_entries.json' && url.searchParams.has('from')) {
+    assert.equal(req.headers['x-redmine-api-key'],key);
+    assert.equal(url.searchParams.get('user_id'),'7');
+    assert.equal(url.searchParams.get('from'),'2026-01-01');
+    assert.equal(url.searchParams.get('to'),'2026-01-01');
+    const withIssue={id:101,user:{id:7},project,issue:{id:987},hours:1.75,spent_on:'2026-01-01',comments:'Тест оплаты'};
+    const noIssue={id:102,user:{id:7},project,hours:.25,spent_on:'2026-01-01',comments:'Дежурство'};
+    const offset=Number(url.searchParams.get('offset'));
+    const time_entries=offset ? [noIssue,withIssue] : [withIssue,{...withIssue,id:103,user:{id:8},hours:5},{...withIssue,id:104,spent_on:'2026-01-02',hours:6}];
+    return reply(JSON.stringify({time_entries,offset,total_count:5}),'application/json');
+  }
   if(req.url?.startsWith('/time_entries.json'))return reply('{"time_entries":[]}', 'application/json');
   if(req.url?.startsWith('/issues/') && req.method==='POST' && !req.url.endsWith('/time_entries')) {
     const chunks=[];for await(const c of req)chunks.push(c);
@@ -72,7 +132,7 @@ await new Promise((ok,fail)=>{server.once('error',fail);server.listen(8765,'127.
 let browser;
 try {
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:!process.argv.includes('--headed'),args:['--disable-background-networking']});
-  const ctx=await browser.newContext({viewport:null});
+  const ctx=await browser.newContext({viewport:null,timezoneId:'Europe/Moscow'});
   await ctx.route('**/*',route=>new URL(route.request().url()).origin===base ? route.continue() : route.abort());
   const page=await ctx.newPage(), other=await ctx.newPage();
   await page.clock.setFixedTime(new Date('2026-01-01T10:00:00Z'));
@@ -323,6 +383,66 @@ try {
   assert.equal(takeCount,2);
   console.log('COMMENT_OK: all modes, preview/apply/undo, later edit protected, validation, no POST');
 
+  await button(pip,'Скрыть').click();
+  const openReport=page.getByRole('button',{name:'Отчёт о смене',exact:true});
+  await openReport.click();
+  const report=page.getByRole('dialog',{name:'Отчёт о смене'});
+  assert.deepEqual(await report.locator('input[type=date]').evaluateAll(inputs=>inputs.map(e=>e.value)),['2026-01-01','2026-01-01']);
+  const text=report.locator('#rc-report-draft');
+  const get=report.getByRole('button',{name:'Получить данные'});
+  await get.click();
+  await text.waitFor();
+  assert.equal(activityCount,2);
+  assert.match(await text.inputValue(),/Регистрация инцидента/);
+  assert.match(await text.inputValue(),/https?:\/\/127\.0\.0\.1:8765\/issues\/987#note-4/);
+  assert.match(await text.inputValue(),/Проверен сценарий оплаты/);
+  assert.match(await text.inputValue(),/Изменён статус: Открыто → В работе/);
+  assert.match(await text.inputValue(),/Итого списано: 2 ч/);
+  assert.doesNotMatch(await text.inputValue(),/Чужой текст|Чужая задача|Внутренний черновой|За пределами периода/);
+  assert.equal(await report.getByRole('link',{name:'К комментарию'}).first().getAttribute('href'),base+'/issues/987#note-4');
+  const pay=report.getByRole('checkbox',{name:/Тест оплаты/});
+  await pay.uncheck();
+  assert.match(await text.inputValue(),/Итого списано: 0,25 ч/);
+  assert.doesNotMatch(await text.inputValue(),/Тест оплаты/);
+  await text.fill('Ручной текст');
+  await pay.check();
+  assert.equal(await text.inputValue(),'Ручной текст');
+  const copy=report.getByRole('button',{name:'Скопировать'});
+  assert.equal(await copy.isDisabled(),true);
+  page.once('dialog',d=>d.accept());
+  await report.getByRole('button',{name:'Пересобрать текст'}).click();
+  assert.match(await text.inputValue(),/Итого списано: 2 ч/);
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.testCopied=text;}}});
+  });
+  await text.fill((await text.inputValue())+'\nПроверено вручную.');
+  await copy.click();
+  await report.getByText('Готовый отчёт скопирован.').waitFor();
+  assert.equal(await page.evaluate(()=>window.testCopied),await text.inputValue());
+  if (previewMode) await report.screenshot({path:'dist/v050-report.png'});
+  await report.getByRole('button',{name:'Закрыть'}).click();
+  reportMode='partial';
+  await openReport.click();
+  await get.click();
+  await report.getByText(/История 1 задач недоступна/).waitFor();
+  assert.match(await text.inputValue(),/Итого по доступным включённым записям: 2 ч/);
+  assert.doesNotMatch(await text.inputValue(),/Проверен сценарий оплаты/);
+  await report.getByRole('button',{name:'Закрыть'}).click();
+  reportMode='unauthorized';
+  await openReport.click();
+  await get.click();
+  await report.getByText(/Проверь вход в Redmine/).waitFor();
+  assert.equal(await text.isVisible(),false);
+  await report.getByRole('button',{name:'Закрыть'}).click();
+  reportMode='wrong-user';
+  await openReport.click();
+  await get.click();
+  await report.getByText(/аккаунт изменились/).waitFor();
+  assert.equal(await text.isVisible(),false);
+  assert.equal(takeCount,2);
+  assert.equal(logCount,3);
+  assert.equal(startCount,0);
+  console.log('REPORT_OK: own account/session, dates, pagination, #note, dedup and hours, edit/exclude/copy, unavailable sources, no POST');
   assert.deepEqual(errors,[]);
   assert.equal(profileReads > 0,customHeader);
   if (customHeader) console.log('PROFILE_OK: own account resolved without a profile link in the page header');

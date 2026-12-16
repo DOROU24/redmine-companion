@@ -1,0 +1,45 @@
+/* Scope all styling to the report composer. */
+button.rc-report-open {
+  min-height:30px; padding:4px 11px; border-radius:8px; background:#006e66; color:white; font:600 13px system-ui;
+}
+button.rc-report-floater {position:fixed; right:14px; top:14px; z-index:9999}
+dialog.rc-report {
+  width:min(820px,calc(100vw - 28px)); max-height:calc(100vh - 28px); overflow:auto;
+  padding:22px; background:#fff; border:1px solid #d5e0e9; border-radius:16px; box-shadow:0 12px 48px #10263f35;
+  color:#14263b; font:14px/1.45 system-ui,sans-serif;
+}
+dialog.rc-report::backdrop {background:#13263c65}
+dialog.rc-report {
+  & * {box-sizing:border-box}
+  & [hidden] {display:none!important}
+  & header, & .rc-report-date, & .rc-report-actions {
+    display:flex; gap:8px 14px; align-items:center; flex-wrap:wrap;
+  }
+  & header {justify-content:space-between}
+  & h2, & h3, & h4, & h5 {margin:0; color:#14263b; line-height:1.35}
+  & h2 {font-size:23px}
+  & h3 {font-size:18px}
+  & h4 {font-size:15px; padding-block:8px}
+  & h5 {font-size:14px}
+  & button {
+    border:none; min-height:34px; padding:6px 11px; border-radius:8px; background:#eef2f6; color:#14263b;
+    font:600 13px/1.35 system-ui; cursor:pointer;
+  }
+  & button.rc-report-primary {background:#006e66; color:#fff}
+  & button:disabled {opacity:.55;cursor:not-allowed}
+  & :focus-visible {outline:3px solid #4986ff;outline-offset:2px}
+  & a {color:#265d9c}
+  & input[type=date], & textarea {
+    padding:6px 8px; border:1px solid #d5e0e9; border-radius:6px; background:#fff; color:#14263b;
+  }
+  & .rc-report-status {min-height:1.45em;color:#364f69}
+  & .rc-report-warnings {background:#fff3dc;border-radius:8px;padding:8px 14px 8px 32px;color:#693f0e}
+  & .rc-report-list {max-height:270px;overflow:auto; padding:7px 12px; border:1px solid #d5e0e9; border-radius:10px}
+  & .rc-report-task {padding:8px 0;border-top:1px solid #e8eef4}
+  & .rc-report-row {display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin-top:5px}
+  & .rc-report-row label {display:flex; align-items:baseline; gap:6px; overflow-wrap:anywhere; cursor:pointer}
+  & .rc-report-row input {accent-color:#006e66; flex:none}
+  & .rc-report-total {font-weight:650; padding:10px 0}
+  & .rc-report-draft {display:block;width:100%;margin:5px 0 10px;resize:vertical;font:13px/1.5 monospace}
+}
+@media (max-width:480px) {dialog.rc-report {padding:14px}}
