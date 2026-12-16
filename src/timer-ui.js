@@ -1,7 +1,7 @@
 // Browser bridge. No automatic time entries, all requests same-origin.
 const companionBrowser = (() => {
   const C = CompanionTimer;
-  let storage, mount, pip, pipMount, note = '';
+  let storage, mount, pip, pipMount, account, beginning, note = '';
   const isHost = location.hash === '#redmine-companion-timer';
   const compact = 'width:100%;box-sizing:border-box;padding:12px;color:#192637;background:#fff;overflow-wrap:anywhere;font:14px system-ui,sans-serif';
   function openHost() {
@@ -41,7 +41,42 @@ const companionBrowser = (() => {
     const url=new URL(href,location.origin);
     return url.origin===location.origin ? url.pathname.match(/^\/users\/([1-9]\d*)\/?$/)?.[1] || null : null;
   }
-  const userId = d => userLinkId(d.querySelector('#loggedas a'));
+  function userId(d) {
+    for (const selector of ['#loggedas a[href]', '#account a.user[href]', '#top-menu .user-menu a.user[href]']) {
+      const ids=[...new Set([...d.querySelectorAll(selector)].map(userLinkId).filter(Boolean))];
+      if (ids.length===1) return ids[0];
+      if (ids.length>1) return null;
+    }
+    return null;
+  }
+  async function resolveAccount() {
+    const linked = userId(document);
+    if (linked) return linked;
+    // Standard HTML profile is tied to the current session, not the current issue or assignee.
+    // The REST endpoint in recent Redmine uses a separate API session; never read an API key here.
+    const response = await fetch('/users/current', {
+      credentials:'same-origin', mode:'same-origin', cache:'no-store', signal:AbortSignal.timeout(6000),
+      headers:{Accept:'text/html'}
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) return null;
+    const url=new URL(response.url);
+    if (url.origin!==location.origin || !/^\/users\/(?:current|[1-9]\d*)\/?$/.test(url.pathname)) return null;
+    const page=new DOMParser().parseFromString(await response.text(),'text/html');
+    if (errors(page)) return null;
+    if (url.pathname !== '/users/current' && url.pathname !== '/users/current/') {
+      const id=url.pathname.match(/^\/users\/([1-9]\d*)\/?$/)?.[1];
+      if (id) return id;
+    }
+    const headerId=userId(page);
+    if (headerId) return headerId;
+    const ids=[...new Set([...page.querySelectorAll('#content table.issue-report a[href]')].map(link=>{
+      const target=new URL(link.getAttribute('href'),location.origin);
+      if (target.origin!==location.origin || target.pathname!=='/issues') return null;
+      const author=target.searchParams.get('author_id');
+      return author && /^[1-9]\d*$/.test(author) ? author : null;
+    }).filter(Boolean))];
+    return ids.length===1 ? ids[0] : null;
+  }
   const assignee = d => userLinkId(d.querySelector('div.assigned-to > div.value a[href]'));
   function statusId(d) {
     const cls=d.querySelector('#content div.issue')?.className || '';
@@ -51,10 +86,25 @@ const companionBrowser = (() => {
     const label=d.querySelector('div.status > div.value')?.textContent?.trim().toLowerCase();
     return ({new:1,'открыто':1,'новая':1,'новый':1,'in progress':2,'в работе':2,'в процессе':2})[label] || null;
   }
-  const user = () => userId(document);
-  function init() {
-    if (storage || !user()) return;
-    storage = C.store(localStorage, navigator.locks, user(), { emit: render });
+  const user = () => account;
+  function ready() {
+    if (!beginning) beginning = (async () => {
+      try { account = await resolveAccount(); } catch { account = null; }
+      if (!account) {
+        if (/^\/issues\/[1-9]\d*\/?$/.test(location.pathname)) {
+          mountPanel();
+          notify('Companion не смог определить текущего пользователя. Обнови страницу после входа в Redmine.');
+        }
+        return null;
+      }
+      init();
+      return account;
+    })();
+    return beginning;
+  }
+  function mountPanel() {
+    if (mount) return;
+
     mount = document.createElement('section');
     mount.id = 'redmine-companion-timer';
     mount.setAttribute('aria-label','Redmine Companion');
@@ -65,6 +115,11 @@ const companionBrowser = (() => {
       title.textContent='Плавающий таймер Redmine';
       document.body.replaceChildren(title,mount);
     } else document.body.append(mount);
+  }
+  function init() {
+    if (storage || !user()) return;
+    storage=C.store(localStorage,navigator.locks,user(),{emit:render});
+    mountPanel();
     window.addEventListener('storage', e => { if (e.key === storage.key || e.key === null) render(); });
     window.addEventListener('pageshow',render);
     setInterval(() => {
@@ -92,7 +147,7 @@ const companionBrowser = (() => {
   function render() {
     if (!mount) return;
     let s;
-    try { s = storage.read(); } catch { note = 'Не удалось прочитать состояние таймера; данные не удалены.'; }
+    try { s = storage?.read(); } catch { note = 'Не удалось прочитать состояние таймера; данные не удалены.'; }
     mount.hidden = !s && !note && !isHost;
     renderPanel(mount,s,false);
     if (pipMount) renderPanel(pipMount,s,true);
@@ -175,7 +230,7 @@ const companionBrowser = (() => {
     if (assigning) return;
     assigning = true;
     try {
-      init();
+      await ready();
       if (!/^[1-9]\d*$/.test(issue) || user() !== id || !id) throw Error('Не удалось определить задачу или пользователя');
       const {response,page}=await submit(form,{path:new RegExp('^'+issuePath(issue)+'/?$'),issueFields:{'issue[assigned_to_id]':id}});
       if (!response.ok || !response.redirected || new URL(response.url).pathname !== issuePath(issue) ||
@@ -188,7 +243,7 @@ const companionBrowser = (() => {
   }
   async function start(form, issue, title) {
     try {
-      init();
+      await ready();
       if (!storage) throw Error('Войдите в Redmine');
       await storage.lock(async t => {
         const s = t.get();
@@ -258,7 +313,7 @@ const companionBrowser = (() => {
     if (['paused','running'].includes(s.phase)) await storage.lock(t=>t.update('finish',s));
     if (storage.read()?.phase === 'ready') location.assign(timePath(issue));
   }
-  document.addEventListener('DOMContentLoaded',init,{once:true});
-  if (document.readyState !== 'loading') init();
-  return {init,start,assign,userId,assignee,statusId,current,pause,finish,notify};
+  document.addEventListener('DOMContentLoaded',ready,{once:true});
+  if (document.readyState !== 'loading') ready();
+  return {init,ready,start,assign,userId,assignee,statusId,current,pause,finish,notify};
 })();

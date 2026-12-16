@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.4.1
+// @version     0.4.2
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -1021,15 +1021,18 @@ function addHistoryToMenu() {
 
 
 if (isIssuePage) {
-    //add buttons
     $(function() {
-        isAssignedToMe = companionBrowser.assignee(document) === companionBrowser.userId(document);
-        myUserLink = $('#loggedas a').attr('href');
-        if (!myUserLink) return;
-        myID = myUserLink.match(/(\d*)$/i)[0];
+      companionBrowser.ready().then(function(accountId) {
+        myID = accountId;
+        if (!myID) return;
+        isAssignedToMe = companionBrowser.assignee(document) === myID;
+        myUserLink = '/users/' + myID;
         currentStatus = companionBrowser.statusId(document) ? (Object.values(STATUS).find(s => s.VALUE === companionBrowser.statusId(document))?.TEXT || '') : ($('div.status>div.value').text() || '').trim();
         token = $('meta[name="csrf-token"]').attr('content');
-        $buttonsContainer = $('div#content>div.contextual');
+        $buttonsContainer = $('#content .contextual').first();
+        if (!$buttonsContainer.length && $('#content').length) {
+            $buttonsContainer = $('<div class="contextual companion-actions-anchor"></div>').prependTo('#content');
+        }
         TEXT = ($('a.my-account').text() == 'My account') ? EN_TEXT : RU_TEXT;
 
 
@@ -1067,8 +1070,7 @@ if (isIssuePage) {
         addHideFormFieldsControl();
         initFormElements();
         logIssueHistory();
-        //change link styles
-
+      }).catch(error => companionBrowser.notify(error.message));
     });
 
 }

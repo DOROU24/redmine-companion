@@ -8,9 +8,11 @@ const jq=await read(new URL('../dist/jquery-fixture.js',import.meta.url));
 const select2=await read(new URL('../dist/select2-fixture.js',import.meta.url));
 const issue='/issues/123';
 const form=issue+'/time_entries/new';
+const customHeader=process.argv.includes('--custom-header');
+let profileReads=0;
 let status='открыто', assigned=false, assignCount=0, startCount=0, logCount=0, outcome='reject', spent='';
 const html=(main,flash='') => '<!doctype html><meta charset="utf-8"><title>Redmine — локальный стенд</title>'+
-  '<meta name="csrf-token" content="synthetic-only"><div id="loggedas"><a href="/users/7">Test</a></div>'+
+  '<meta name="csrf-token" content="synthetic-only">'+(customHeader ? '<header><span>Тестовая шапка</span></header>' : '<div id="loggedas"><a href="/users/7">Test</a></div>')+
   '<a class="my-account">Моя учётная запись</a><div id="content">'+flash+main+'</div>'+
   '<script src="/jquery.js"></script><script src="/select2.js"></script><script src="/shim.js"></script>'+
   '<script src="/companion.js"></script>';
@@ -27,6 +29,10 @@ const server=createServer(async (req,res)=>{
   if(req.url==='/jquery.js')return reply(jq,'application/javascript');
   if(req.url==='/select2.js')return reply(select2,'application/javascript');
   if(req.url==='/companion.js')return reply(js,'application/javascript');
+  if(req.url==='/users/current') {
+    profileReads++;
+    return reply(html('<table class="issue-report"><tr><td><a href="/issues?author_id=7">Profile report</a></td></tr></table>'));
+  }
   if(req.url==='/my/api_key')return reply('<pre>'+ 'a'.repeat(40)+'</pre>');
   if(req.url?.startsWith('/time_entries.json'))return reply('{"time_entries":[]}', 'application/json');
   if(req.url===issue && req.method==='POST') {
@@ -139,5 +145,7 @@ try {
   assert.equal(logCount,3); assert.ok(Number(spent) >= 0.01);
   assert.equal(await state(other),null);
   assert.deepEqual(errors,[]);
+  assert.equal(profileReads > 0,customHeader);
+  if (customHeader) console.log('PROFILE_OK: own account resolved without a profile link in the page header');
   console.log('BROWSER_OK: confirmed start, 2 tabs, reload, pause, failure/ambiguity, successful manual log');
 } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }
