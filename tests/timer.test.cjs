@@ -57,3 +57,11 @@ test('only the current, finished session can be discarded; not a pending time en
   assert.equal(t.step(ready,'discard',8000,item),null);
   assert.equal(t.step(null,'start',9000,{...item,id:'next'}).ms,0);
 });
+test('the issue source URL keeps safe query and hash, rejects other origins, IDs, secrets and redirects',()=>{
+  const base='https://redmine.example';
+  assert.equal(t.issueLocation(base+'/issues/123?tab=history#note-3','123',base),'/issues/123?tab=history#note-3');
+  for(const path of ['/issues/456','//other.example/issues/123','javascript:alert(1)','/issues/123?token=x','/issues/123?back_url=https%3A%2F%2Fbad.example','/issues/123#access_token=x']) {
+    assert.equal(t.issueLocation(path,'123',base),null);
+  }
+  assert.equal(t.valid(t.step(null,'start',0,item)),true); // old stored timers still work
+});

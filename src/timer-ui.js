@@ -40,6 +40,7 @@ const companionBrowser = (() => {
     try { await opening; } finally { opening = null; }
   }
   const issuePath = id => '/issues/' + id;
+  const trackedLocation = id => C.issueLocation(location.href,id,location.origin);
   const timePath = id => issuePath(id) + '/time_entries/new';
   function userLinkId(link) {
     const href=link?.getAttribute('href');
@@ -230,7 +231,8 @@ const companionBrowser = (() => {
       }
     } else if (s) {
       const top=add(card,'div','top');
-      const issue=link(top,'#'+s.issue,issuePath(s.issue),'link rc-issue');
+      const source=C.issueLocation(s.location,s.issue,location.origin) ?? issuePath(s.issue);
+      const issue=link(top,'#'+s.issue,source,'link rc-issue');
       issue.setAttribute('aria-label','Открыть задачу #'+s.issue);
       issue.title='Открыть задачу #'+s.issue+' в новой вкладке'+(s.title ? ': '+s.title : '');
       icon(issue,'open');
@@ -373,7 +375,7 @@ const companionBrowser = (() => {
           lockVersion.value=newLock;
         }
         if (!current) {
-          try { t.update('start',{issue,title,id:crypto.randomUUID()}); }
+          try { t.update('start',{issue,title,id:crypto.randomUUID(),location:trackedLocation(issue)}); }
           catch { throw Error('Статус изменён, но таймер не сохранён. Проверь локальное хранилище браузера.'); }
         }
       });
@@ -401,7 +403,7 @@ const companionBrowser = (() => {
       // Capture activation immediately; a blocked window must not stop the clock.
       const display = openPip().then(()=>null, error=>error);
       try {
-        await storage.lock(t => t.update('start',{issue,title,id:crypto.randomUUID()}));
+        await storage.lock(t => t.update('start',{issue,title,id:crypto.randomUUID(),location:trackedLocation(issue)}));
       } catch (error) {
         void display.then(()=>{ if (!storage.read() && pip && !pip.closed) pip.close(); }).catch(()=>{});
         throw error;

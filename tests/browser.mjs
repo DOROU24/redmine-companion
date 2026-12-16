@@ -7,6 +7,7 @@ const js=await read(new URL('../dist/redmine-companion.fixture.user.js',import.m
 const jq=await read(new URL('../dist/jquery-fixture.js',import.meta.url));
 const select2=await read(new URL('../dist/select2-fixture.js',import.meta.url));
 const issue='/issues/123';
+const openedFrom=issue+'?tab=history&issue_count=3#note-2';
 const form=issue+'/time_entries/new';
 const previewMode=process.argv.includes('--preview');
 const customHeader=process.argv.includes('--custom-header');
@@ -115,7 +116,7 @@ const server=createServer(async (req,res)=>{
     startCount++;
     return reply(html('','<div id="errorExplanation">Unexpected status write</div>'),'text/html',422);
   }
-  if(req.url===issue || req.url==='/issues/456')return reply(issuePage());
+  if(url.pathname===issue || req.url==='/issues/456')return reply(issuePage());
   if(req.url===form)return reply(entryPage());
   if(req.url===issue+'/time_entries' && req.method==='POST'){
     logCount++;
@@ -197,13 +198,14 @@ try {
   };
 
   const start=page.getByRole('link',{name:'Запустить таймер',exact:true});
+  await page.goto(base+openedFrom);
   let pip=await pipOf(page,start);
   assert.equal(await panel(page).isVisible(),false);
   await launch(other).waitFor();
   assert.equal(await panel(other).locator('[data-companion-clock]').count(),0);
   assert.equal(ctx.pages().length,3);
   assert.equal(startCount,0);
-  assert.equal(page.url(),base+issue);
+  assert.equal(page.url(),base+openedFrom);
   assert.match(await panel(pip).innerText(),previewMode ? /Проверить форму обратной связи/ : /Синтетическая задача <img>/);
   assert.equal(await start.isVisible(),false);
   assert.equal(await panel(pip).locator('img').count(),0);
@@ -213,7 +215,9 @@ try {
   await page.clock.setFixedTime(new Date(original.since+3601000));
   const issueLink=panel(pip).getByRole('link',{name:'Открыть задачу #123'});
   const issueTab=await newPage(issueLink);
-  await issueTab.waitForURL(base+issue);
+  await issueTab.waitForURL(base+openedFrom);
+  assert.equal(page.url(),base+openedFrom);
+  assert.equal((await state(page)).location,openedFrom);
   assert.equal(await windowId(page),await windowId(issueTab));
   assert.equal(await issueTab.evaluate(()=>window.opener),null);
   assert.equal(await page.evaluate(()=>!!documentPictureInPicture.window),true);
