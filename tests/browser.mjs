@@ -9,6 +9,8 @@ const select2=await read(new URL('../dist/select2-fixture.js',import.meta.url));
 const issue='/issues/123';
 const openedFrom=issue+'?tab=history&issue_count=3#note-2';
 const form=issue+'/time_entries/new';
+let inlineCount=0, inlineOutcome='reject';
+const ownTimeRows=[{id:500,user:{id:7},issue:{id:123},hours:1.25,comments:''}];
 const previewMode=process.argv.includes('--preview');
 const customHeader=process.argv.includes('--custom-header');
 let profileReads=0, activityCount=0, reportMode='ok';
@@ -18,9 +20,9 @@ const html=(main,flash='') => '<!doctype html><meta charset="utf-8"><title>Redmi
   '<a class="my-account">Моя учётная запись</a><div id="content">'+flash+main+'</div>'+
   '<script src="/jquery.js"></script><script src="/select2.js"></script><script src="/shim.js"></script>'+
   '<script src="/companion.js"></script>';
-const issuePage=()=>html('<div class="contextual"></div><div class="issue tracker-1 status-'+statusId+'"><div class="subject"><h3>'+(previewMode?'Проверить форму обратной связи':'Синтетическая задача &lt;img&gt;')+'</h3></div>'+
+const issuePage=(flash='')=>html('<div class="contextual"></div><div class="issue tracker-1 status-'+statusId+'"><div class="subject"><h3>'+(previewMode?'Проверить форму обратной связи':'Синтетическая задача &lt;img&gt;')+'</h3></div>'+
   '<div class="status"><div class="value">'+status+'</div></div><div class="assigned-to"><div class="value"><a href="/users/'+(assigned?'7':'8')+'">Test</a></div></div></div>'+
-  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><div id="update"></div><select name="issue[status_id]" id="issue_status_id"><option value="1"' + (statusId===1?' selected':'') + '>New</option><option value="2"' + (statusId===2?' selected':'') + '>In Progress</option></select></form>');
+  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><div id="update"></div><select name="issue[status_id]" id="issue_status_id"><option value="1"' + (statusId===1?' selected':'') + '>New</option><option value="2"' + (statusId===2?' selected':'') + '>In Progress</option></select><button>Сохранить задачу</button></form>',flash);
 const entryPage=(error='')=>html('<form id="new_time_entry" method="POST" action="'+issue+'/time_entries">'+
   '<label>Hours <input id="time_entry_hours" name="time_entry[hours]" required></label>'+
   '<button>Списать в Redmine</button></form>',error);
@@ -96,10 +98,28 @@ const server=createServer(async (req,res)=>{
     const time_entries=offset ? [noIssue,withIssue] : [withIssue,{...withIssue,id:103,user:{id:8},hours:5},{...withIssue,id:104,spent_on:'2026-01-02',hours:6}];
     return reply(JSON.stringify({time_entries,offset,total_count:5}),'application/json');
   }
+  if (url.pathname==='/time_entries.json' && url.searchParams.has('issue_id')) {
+    assert.equal(req.headers['x-redmine-api-key'],key);
+    assert.equal(url.searchParams.get('issue_id'),'123');
+    assert.equal(url.searchParams.get('user_id'),'7');
+    return reply(JSON.stringify({time_entries:ownTimeRows,offset:0,total_count:ownTimeRows.length}),'application/json');
+  }
   if(req.url?.startsWith('/time_entries.json'))return reply('{"time_entries":[]}', 'application/json');
   if(req.url?.startsWith('/issues/') && req.method==='POST' && !req.url.endsWith('/time_entries')) {
     const chunks=[];for await(const c of req)chunks.push(c);
     const body=Buffer.concat(chunks).toString();
+    const inlineHours=body.match(/name="time_entry\[hours\]"\r\n\r\n([^\r\n]+)/)?.[1];
+    if (inlineHours) {
+      inlineCount++;
+      assert.ok(body.includes('Отправка от пользователя'));
+      if (inlineOutcome==='reject') return reply(issuePage('<div id="errorExplanation">Отказ</div>'),'text/html',422);
+      if (inlineOutcome==='lost') {
+        res.writeHead(200,{'Content-Type':'text/html','Content-Length':500});
+        res.write('partial response');setTimeout(()=>res.destroy(),40);return;
+      }
+      if (inlineOutcome==='ok') ownTimeRows.push({id:501,user:{id:7},issue:{id:123},hours:Number(inlineHours),comments:''});
+      return redirect(issue+'?inline-updated=1');
+    }
     assert.ok(!body.includes('draft not for submission'));
     if(body.includes('name="issue[assigned_to_id]"\r\n\r\n7')) {
       assert.ok(!body.includes('name="issue[status_id]"'));
@@ -116,7 +136,7 @@ const server=createServer(async (req,res)=>{
     startCount++;
     return reply(html('','<div id="errorExplanation">Unexpected status write</div>'),'text/html',422);
   }
-  if(url.pathname===issue || req.url==='/issues/456')return reply(issuePage());
+  if(url.pathname===issue || req.url==='/issues/456')return reply(issuePage(url.searchParams.has('inline-updated')?'<div class="flash notice">Задача обновлена</div>':''));
   if(req.url===form)return reply(entryPage());
   if(req.url===issue+'/time_entries' && req.method==='POST'){
     logCount++;
@@ -150,7 +170,9 @@ try {
   await assign.click();
   await panel(page).getByText(/не подтвердил назначение/).waitFor();
   assert.equal(assigned,false);
+  const navigated=page.waitForEvent('framenavigated',frame=>frame===page.mainFrame());
   await assign.click();
+  await navigated;
   await page.getByRole('link',{name:'Запустить таймер',exact:true}).waitFor();
   assert.equal(assigned,true);
   assert.equal(assignCount,2);
@@ -238,14 +260,9 @@ try {
   await fill(issueTab).click();
   assert.equal(await hours(issueTab).inputValue(),'2.25');
   await issueTab.locator('#redmine-companion-hours [role=status]').getByText(/уже заполнено/).waitFor();
-  await hours(issueTab).clear();
-  await fill(issueTab).click();
-  assert.equal(await hours(issueTab).inputValue(),'1.00');
-  assert.equal(await issueTab.locator('textarea[name="issue[notes]"]').inputValue(),'draft not for submission');
-  assert.equal(await issueTab.locator('select#issue_status_id').inputValue(),'1');
   assert.equal((await state(issueTab)).phase,'running');
-  assert.equal(startCount,0);
   assert.equal(logCount,0);
+  assert.equal(inlineCount,0);
   const kbPause=button(pip,'Пауза');
   await kbPause.focus();
   assert.ok(await kbPause.evaluate(e=>e===e.ownerDocument.activeElement));
@@ -257,15 +274,6 @@ try {
   await measure(pip,'PAUSED');
   await preview(pip,'timer-paused');
   await page.clock.setFixedTime(new Date(original.since+10001000));
-  await reveal(issueTab); // Replace an already initialized field, as Redmine can do.
-  await fill(issueTab).click();
-  assert.equal(await hours(issueTab).inputValue(),'1.00');
-  assert.deepEqual(await state(issueTab),frozen);
-  assert.equal(startCount,0);
-  assert.equal(logCount,0);
-  if (previewMode) await issueTab.locator('#issue-form #update').screenshot({path:'dist/v045-hours.png'});
-  console.log('FILL_OK: running/paused, dynamic field, mismatched issue, protected existing value and no writes');
-
   await issueTab.goto(base+'/projects'); // A different tab can navigate.
   assert.equal(await page.evaluate(()=>!!documentPictureInPicture.window),true);
   await issueTab.close();
@@ -365,6 +373,106 @@ try {
   assert.equal(logCount,3); assert.ok(Number(spent) >= 0.01);
   assert.equal(await state(other),null);
   await fill(page).waitFor({state:'hidden'});
+  await button(pip,'Закрыть окно').click();
+  // Inline hours are parked, and are not cleared by an issue-update banner alone.
+  await page.goto(base+openedFrom);
+  pip=await pipOf(page,start);
+  const inlineIssue=await newPage(panel(pip).getByRole('link',{name:'Открыть задачу #123'}));
+  await inlineIssue.waitForURL(base+openedFrom);
+  assert.equal(await windowId(page),await windowId(inlineIssue));
+  await page.clock.setFixedTime(new Date((await state(page)).since+4500000));
+  await reveal(inlineIssue);
+  await hours(inlineIssue).evaluate(el=>{el.type='number';el.max='0.5';});
+  await fill(inlineIssue).click();
+  await inlineIssue.getByText('Поле Redmine не приняло значение. Таймер не изменён.').waitFor();
+  assert.equal(await hours(inlineIssue).inputValue(),'');
+  assert.equal((await state(page)).phase,'running');
+  assert.equal(pip.isClosed(),false);
+  await reveal(inlineIssue); // A theme may replace the hours input dynamically.
+  let closure=pip.waitForEvent('close');
+  await fill(inlineIssue).click();
+  await closure;
+  assert.equal(await hours(inlineIssue).inputValue(),'1.25');
+  const parked=await state(page);
+  assert.equal(parked.phase,'filled');
+  assert.equal(parked.ms,4500000);
+  assert.equal(inlineCount,0);
+  assert.equal(page.url(),base+openedFrom);
+  await page.clock.setFixedTime(new Date(await page.evaluate(()=>Date.now())+3600000));
+  await inlineIssue.reload();
+  await reveal(inlineIssue);
+  const restore=button(inlineIssue,'Вернуть замер');
+  await restore.waitFor();
+  assert.deepEqual(await state(other),parked);
+  pip=await pipOf(inlineIssue,restore);
+  assert.equal(await panel(pip).locator('[data-companion-clock]').innerText(),'01:15:00');
+  const duplicateTab=await newPage(panel(pip).getByRole('link',{name:'Открыть задачу #123'}));
+  await duplicateTab.waitForURL(base+openedFrom);
+  await reveal(duplicateTab);
+  closure=pip.waitForEvent('close');
+  await fill(duplicateTab).click();
+  await closure;
+  await fill(inlineIssue).click();
+  await inlineIssue.getByText('Подставлено: 1.25 ч. Замер остановлен; форма не отправлена.').waitFor();
+  assert.equal(await hours(inlineIssue).inputValue(),'1.25');
+  await inlineIssue.locator('textarea[name="issue[notes]"]').fill('Отправка от пользователя');
+  await duplicateTab.locator('textarea[name="issue[notes]"]').fill('Отправка от пользователя');
+  const inlineSubmit=p=>p.getByRole('button',{name:'Сохранить задачу',exact:true});
+  await inlineSubmit(inlineIssue).click();
+  await inlineIssue.getByText('Redmine отклонил форму. Черновик и замер сохранены.').waitFor();
+  assert.equal((await state(page)).phase,'filled');
+  assert.equal(await inlineIssue.locator('textarea[name="issue[notes]"]').inputValue(),'Отправка от пользователя');
+  assert.equal(inlineCount,1);
+  inlineOutcome='ok';
+  await inlineSubmit(inlineIssue).click();
+  await inlineIssue.waitForURL(base+issue+'?inline-updated=1');
+  assert.equal(await state(page),null);
+  assert.equal(inlineCount,2);
+  await inlineSubmit(duplicateTab).click();
+  await duplicateTab.getByText(/Замер изменился. Очисти часы/).waitFor();
+  assert.equal(inlineCount,2);
+  await duplicateTab.close();
+  await inlineIssue.close();
+
+  pip=await pipOf(page,start);
+  await page.clock.setFixedTime(new Date((await state(page)).since+4500000));
+  await reveal(page);
+  closure=pip.waitForEvent('close');
+  await fill(page).click();
+  await closure;
+  await page.locator('textarea[name="issue[notes]"]').fill('Отправка от пользователя');
+  inlineOutcome='notice';
+  await inlineSubmit(page).click();
+  await page.waitForURL(base+issue+'?inline-updated=1');
+  const unknown=await state(page);
+  assert.equal(unknown.phase,'uncertain');
+  assert.equal(unknown.ms,4500000);
+  assert.equal(inlineCount,3);
+  assert.equal(ownTimeRows.length,2);
+  pip=await pipOf(page,button(page,'Проверить списание'));
+  page.once('dialog',dialog=>dialog.accept());
+  await button(pip,'Нет записи').click();
+  await panel(pip).getByText('Время подставлено',{exact:true}).waitFor();
+  await reveal(page);
+  const lostClosure=pip.waitForEvent('close');
+  await fill(page).click();
+  await lostClosure;
+  await page.locator('textarea[name="issue[notes]"]').fill('Отправка от пользователя');
+  inlineOutcome='lost';
+  await inlineSubmit(page).click();
+  await page.getByText(/Ответ не получен. Перед повтором обязательно проверь журнал Redmine./).first().waitFor();
+  assert.equal((await state(other)).phase,'uncertain');
+  assert.equal(inlineCount,4);
+  await inlineSubmit(page).click();
+  await page.getByText(/повторная отправка может создать дубль/).waitFor();
+  assert.equal(inlineCount,4);
+  pip=await pipOf(page,button(page,'Проверить списание'));
+  page.once('dialog',dialog=>dialog.accept());
+  await button(pip,'Уже списано').click();
+  await page.waitForFunction(()=>!localStorage.getItem('redmine-companion:timer:v1:7'));
+  assert.equal(await state(page),null);
+  assert.equal(inlineCount,4);
+  console.log('FILL_OK: exact original URL, invalid/occupied field no change, cross-tab hide, freeze, reload, rejection, positive new-record proof, stale submit blocked, generic notice/lost response retained');
   await page.goto(base+issue);
   assert.equal(takeCount,0);
   const take=page.getByRole('link',{name:'Взять в работу',exact:true});

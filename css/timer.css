@@ -212,7 +212,7 @@
   .rc-pip-shell #redmine-companion-timer :is(button,a.rc-link):focus-visible {outline-color:Highlight}
 }
 
-#redmine-companion-hours[hidden] {display:none!important}
+#redmine-companion-hours[hidden], #redmine-companion-hours button[hidden] {display:none!important}
 #redmine-companion-hours {display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 8px; margin-inline-start:8px; max-width:100%}
 #redmine-companion-hours button {
   background:#e1f6ee; color:#075952; padding:4px 8px; min-height:26px;

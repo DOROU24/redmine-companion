@@ -114,7 +114,7 @@ const CompanionReportData = (() => {
       while (next<items.length) await handler(items[next++]);
     }));
   }
-  async function collect({origin,user,range,signal}) {
+  async function openReader({origin,user,signal}) {
     if (!M.numericId(user)) throw Error('Не удалось определить текущий аккаунт Redmine.');
     const make=(key=null)=>({
       html:(path,params)=>fetchData(endpoint(origin,path,params),'html',signal),
@@ -130,6 +130,10 @@ const CompanionReportData = (() => {
     const {html,json}=make(key);
     const identity=await json('/users/current.json');
     if (M.numericId(identity?.user?.id)!==user) throw Error('Сессия или аккаунт изменились. Обнови страницу Redmine.');
+    return {html,json};
+  }
+  async function collect({origin,user,range,signal}) {
+    const {html,json}=await openReader({origin,user,signal});
     // The creation query uses a two-day margin in either timezone. The actual
     // inclusion check below uses browser-local days and an exact author id.
     const [time, created, feed] = await Promise.all([
@@ -191,5 +195,5 @@ const CompanionReportData = (() => {
     const rows=M.rowsOf({user,range,time:ownTime,issues:ownCreates,details,anchors,statuses});
     return {rows,range,origin,warnings,partial:warnings.length>0,timeKnown:time.ok};
   }
-  return {collect};
+  return {collect,openReader};
 })();

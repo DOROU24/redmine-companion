@@ -65,3 +65,29 @@ test('the issue source URL keeps safe query and hash, rejects other origins, IDs
   }
   assert.equal(t.valid(t.step(null,'start',0,item)),true); // old stored timers still work
 });
+test('filling parks measured time without saving and allows a verified retry after refusal',()=>{
+  const running=t.step(null,'start',1000,item);
+  const filled=t.step(running,'fill',10000,{...item,ms:9000,fillId:'draft-a'});
+  assert.equal(filled.phase,'filled');
+  assert.equal(filled.since,null);
+  assert.equal(t.elapsed(filled,10000000),9000);
+  assert.equal(t.valid(JSON.parse(JSON.stringify(filled))),true);
+  assert.throws(()=>t.step(filled,'saved',10100,item));
+  assert.throws(()=>t.step(filled,'resume',10100,item));
+  const pending=t.step(filled,'uncertain',10100,item);
+  assert.throws(()=>t.step(pending,'fill',10200,{...item,ms:9000,fillId:'draft-b'}));
+  assert.deepEqual(t.step(pending,'retryAfterReview',10300,item),filled);
+  assert.equal(t.step(pending,'saved',10300,item),null);
+  assert.equal(t.step(filled,'discard',10300,item),null);
+});
+test('verifying a time-entry requires a new unique id, exact task/user/amount and matching submitted properties',()=>{
+  const expected={issue:'123',user:'7',hours:'1,25',activity:'6',comments:'Отчёт'};
+  const row={id:3,issue:{id:123},user:{id:7},hours:1.25,activity:{id:6},comments:'Отчёт'};
+  assert.equal(t.confirmedTimeEntry([row],[row],expected),null);
+  assert.equal(t.confirmedTimeEntry([], [row],expected),'3');
+  assert.equal(t.confirmedTimeEntry([], [row,{...row,id:4}],expected),null);
+  assert.equal(t.confirmedTimeEntry([], [{...row,user:{id:8}}],expected),null);
+  assert.equal(t.confirmedTimeEntry([], [{...row,hours:1.5}],expected),null);
+  assert.equal(t.confirmedTimeEntry([], [{...row,activity:{id:8}}],expected),null);
+  assert.equal(t.confirmedTimeEntry([], [{...row,comments:'Другой отчёт'}],expected),null);
+});
