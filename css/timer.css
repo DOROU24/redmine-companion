@@ -1,7 +1,4 @@
 /* Deliberately local to the timer, not the Redmine theme or its workflow buttons. */
-html.rc-window, html.rc-window body {
-  background:#fff; margin:0; padding:0; min-width:0; min-height:0; overflow:auto;
-}
 #redmine-companion-timer {
   --ink:#14263b; --muted:#52647a; --accent:#006e66; --soft:#e1f6ee;
   color:var(--ink); background: white; text-align:left; font:14px/1.4 system-ui,sans-serif;
@@ -17,8 +14,7 @@ html.rc-window, html.rc-window body {
 #redmine-companion-timer {
   & [data-phase=paused], & [data-phase=uncertain] {--soft:#fff0d3; --accent:#885007}
   & [data-phase=ready] {--soft:#e6eeff; --accent:#3459ac}
-  & .rc-window, & .rc-panel {width:100%; max-width:470px; margin:auto; padding:18px 20px 12px}
-  & .rc-panel {width:min(374px,100%); padding-bottom:16px}
+  & .rc-window {width:100%; max-width:470px; margin:auto; padding:14px 20px 12px}
   & .rc-mini {max-width:350px}
   & svg {width:17px; height:17px; stroke:currentColor; stroke-width:2; stroke-linejoin:round;
     stroke-linecap:round; fill:none; flex:none}
@@ -31,8 +27,8 @@ html.rc-window, html.rc-window body {
   & button:hover {background:#dfe7ef}
   & button:active {transform:translateY(1px)}
   & button:focus-visible, & a.rc-link:focus-visible {outline:3px solid #4986ff; outline-offset:2px}
-  & button.rc-primary {color:#fff; background:#006e66}
-  & button.rc-primary:hover {background:#005750}
+  & button.rc-primary, & .rc-row a.rc-primary {color:#fff; background:#006e66; min-height:40px; font-size:14px}
+  & button.rc-primary:hover, & .rc-row a.rc-primary:hover {color:#fff; background:#005750}
   & button.rc-danger {color:white; background:#b62d3e}
   & button.rc-danger:hover {background:#921a2b}
   & button.rc-quiet, & a.rc-link {color:var(--muted); font-size:13px; padding:5px 8px; min-height:30px; background:none}
@@ -59,9 +55,6 @@ html.rc-window, html.rc-window body {
   & .rc-launch {background:#14263b; color:#fff; gap:12px; width:100%; padding:10px 13px; flex-wrap:wrap}
   & .rc-launch:hover {background:#233e5d}
   & .rc-launch:focus-visible {outline-offset:-3px}
-  & .rc-launch .rc-clock {font-size:17px; margin:0; letter-spacing:0}
-  & .rc-caption {font-weight:500; color:#deebfc; font-size:12px}
-  & .rc-arrow {display:flex}
 }
 @media (max-width:320px) {
   #redmine-companion-timer .rc-window {padding:12px}
@@ -70,3 +63,13 @@ html.rc-window, html.rc-window body {
 @media (max-width:250px) {
   #redmine-companion-timer .rc-row {grid-template-columns:1fr}
 }
+
+#redmine-companion-hours[hidden] {display:none!important}
+#redmine-companion-hours {display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 8px; margin-inline-start:8px; max-width:100%}
+#redmine-companion-hours button {
+  background:#e1f6ee; color:#075952; padding:4px 8px; min-height:26px;
+  border:1px solid #b4e1d3; border-radius:6px; cursor:pointer; font:600 13px/1.35 system-ui,sans-serif;
+}
+#redmine-companion-hours button:hover {background:#c9eee1}
+#redmine-companion-hours button:focus-visible {outline:3px solid #4986ff; outline-offset:2px}
+#redmine-companion-hours [role=status] {font:13px/1.35 system-ui,sans-serif}

@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.4.4
+// @version     0.4.5
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -1072,7 +1072,7 @@ if (isIssuePage) {
 
 }
 $(function() {
-    if (location.hash !== '#redmine-companion-timer' && document.getElementById('main-menu')) {
+    if (document.getElementById('main-menu')) {
         addHistoryToMenu();
 
     }
@@ -1084,7 +1084,7 @@ if (isLogTimePage) {
     });
 }
 
-if (location.hash !== '#redmine-companion-timer' && !GM_getValue('user_role')) {
+if (!GM_getValue('user_role')) {
     unsafeWindow.showConfig();
 }
 

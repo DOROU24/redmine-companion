@@ -19,7 +19,7 @@ const html=(main,flash='') => '<!doctype html><meta charset="utf-8"><title>Redmi
   '<script src="/companion.js"></script>';
 const issuePage=()=>html('<div class="contextual"></div><div class="issue tracker-1"><div class="subject"><h3>'+(previewMode?'Проверить форму обратной связи':'Синтетическая задача &lt;img&gt;')+'</h3></div>'+
   '<div class="status"><div class="value">'+status+'</div></div><div class="assigned-to"><div class="value"><a href="/users/'+(assigned?'7':'8')+'">Test</a></div></div></div>'+
-  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><select name="issue[status_id]" id="issue_status_id"><option value="1">New</option><option value="2">In Progress</option></select></form>');
+  '<form id="issue-form" method="POST" action="'+issue+'"><input name="_method" value="patch"><textarea name="issue[notes]">draft not for submission</textarea><div id="update"></div><select name="issue[status_id]" id="issue_status_id"><option value="1">New</option><option value="2">In Progress</option></select></form>');
 const entryPage=(error='')=>html('<form id="new_time_entry" method="POST" action="'+issue+'/time_entries">'+
   '<label>Hours <input id="time_entry_hours" name="time_entry[hours]" required></label>'+
   '<button>Списать в Redmine</button></form>',error);
@@ -36,7 +36,7 @@ const server=createServer(async (req,res)=>{
   }
   if(req.url==='/my/api_key')return reply('<pre>'+ 'a'.repeat(40)+'</pre>');
   if(req.url?.startsWith('/time_entries.json'))return reply('{"time_entries":[]}', 'application/json');
-  if(req.url===issue && req.method==='POST') {
+  if(req.url?.startsWith('/issues/') && req.method==='POST' && !req.url.endsWith('/time_entries')) {
     const chunks=[];for await(const c of req)chunks.push(c);
     const body=Buffer.concat(chunks).toString();
     assert.ok(!body.includes('draft not for submission'));
@@ -49,7 +49,7 @@ const server=createServer(async (req,res)=>{
     startCount++;
     return reply(html('','<div id="errorExplanation">Unexpected status write</div>'),'text/html',422);
   }
-  if(req.url===issue)return reply(issuePage());
+  if(req.url===issue || req.url==='/issues/456')return reply(issuePage());
   if(req.url===form)return reply(entryPage());
   if(req.url===issue+'/time_entries' && req.method==='POST'){
     logCount++;
@@ -66,9 +66,10 @@ await new Promise((ok,fail)=>{server.once('error',fail);server.listen(8765,'127.
 let browser;
 try {
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:!process.argv.includes('--headed'),args:['--disable-background-networking']});
-  const ctx=await browser.newContext();
+  const ctx=await browser.newContext({viewport:null});
   await ctx.route('**/*',route=>new URL(route.request().url()).origin===base ? route.continue() : route.abort());
   const page=await ctx.newPage(), other=await ctx.newPage();
+  await page.clock.setFixedTime(new Date('2026-01-01T10:00:00Z'));
   const errors=[];
   ctx.setDefaultTimeout(7500);
   const watch=p=>p.on('pageerror',error=>errors.push(error.message));
@@ -89,96 +90,158 @@ try {
   assert.equal(await panel(other).isVisible(),false);
   console.log('ASSIGN_OK: localized card, strict CSP, failure and retry');
   const state=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('redmine-companion:timer:v1:7')));
-  const popup=async action=>{
+  const newPage=async action=>{
     const opened=ctx.waitForEvent('page');
     await action.click();
     return opened;
   };
-  const launch=p=>button(p,'Открыть таймер в отдельном окне');
-  const preview=async(p,name)=>{
-    if (previewMode) await panel(p).screenshot({path:'dist/'+name+'.png'});
+  const launch=p=>button(p,'Показать таймер');
+  const pipOf=async (opener,action)=>{
+    const pip=await newPage(action);
+    await opener.waitForFunction(()=>window.documentPictureInPicture?.window?.document.querySelector('[data-companion-clock]'));
+    assert.equal(pip.url(),'about:blank');
+    return pip;
   };
+  const preview=async(p,name)=>{
+    if (previewMode) await panel(p).screenshot({path:'dist/v045-'+name+'.png'});
+  };
+  const browserSession=await browser.newBrowserCDPSession();
+  const windowId=async tab=>{
+    const session=await ctx.newCDPSession(tab);
+    const {targetInfo:{targetId}}=await session.send('Target.getTargetInfo');
+    await session.detach();
+    return (await browserSession.send('Browser.getWindowForTarget',{targetId})).windowId;
+  };
+
   const start=page.getByRole('link',{name:'Запустить таймер',exact:true});
-  let host=await popup(start);
-  await button(host,'Пауза').waitFor();
+  let pip=await pipOf(page,start);
+  assert.equal(await panel(page).isVisible(),false);
   await launch(other).waitFor();
-  await launch(page).waitFor();
+  assert.equal(await panel(other).locator('[data-companion-clock]').count(),0);
+  assert.equal(ctx.pages().length,3);
   assert.equal(startCount,0);
-  assert.equal(await page.url(),base+issue);
-  assert.match(await panel(host).innerText(),previewMode ? /Проверить форму обратной связи/ : /Синтетическая задача <img>/);
-  assert.equal(await page.getByRole('link',{name:'Запустить таймер',exact:true}).isVisible(),false);
-  assert.equal(await host.evaluate(()=>document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight),true);
-  assert.equal(await panel(host).locator('img').count(),0);
-  await preview(host,'timer-running');
-  await preview(page,'timer-launcher');
-  await button(host,'Пауза').click();
-  await button(host,'Продолжить').waitFor();
-  await preview(host,'timer-paused');
-  const frozen=(await state(other)).ms;
-  await other.reload();assert.equal((await state(other)).ms,frozen);
-  assert.equal((await state(other)).phase,'paused');
-  await button(host,'Продолжить').click();
-  await panel(host).getByText('В работе',{exact:true}).waitFor();
-  if (process.argv.includes('--pip')) {
-    await button(host,'Поверх окон').click();
-    await host.waitForFunction(()=>window.documentPictureInPicture?.window?.document.querySelector('[data-companion-clock]'));
-    await page.goto(base+'/projects');
-    assert.equal(await host.evaluate(()=>!!documentPictureInPicture.window),true);
-    await host.evaluate(()=>documentPictureInPicture.window.close());
-    await button(host,'Поверх окон').waitFor();
-    assert.equal((await state(other)).phase,'running');
-    await button(host,'Поверх окон').click();
-    await host.waitForFunction(()=>!!documentPictureInPicture.window);
-    await host.close();
-    assert.equal((await state(page)).phase,'running');
-    host=await popup(launch(page));
-    console.log('PIP_OK: opener retention, close, reopen');
-  }
-  await button(host,'Завершить').click();
-  await button(host,'Не списывать').waitFor();
-  await preview(host,'timer-decision');
-  const before=await state(host);
-  const stale=await popup(button(host,'К списанию'));
+  assert.equal(page.url(),base+issue);
+  assert.match(await panel(pip).innerText(),previewMode ? /Проверить форму обратной связи/ : /Синтетическая задача <img>/);
+  assert.equal(await start.isVisible(),false);
+  assert.equal(await panel(pip).locator('img').count(),0);
+  await preview(pip,'timer-running');
+  const original=await state(page);
+  await page.clock.setFixedTime(new Date(original.since+3601000));
+  const issueLink=panel(pip).getByRole('link',{name:'Открыть задачу #123'});
+  const issueTab=await newPage(issueLink);
+  await issueTab.waitForURL(base+issue);
+  assert.equal(await windowId(page),await windowId(issueTab));
+  assert.equal(await issueTab.evaluate(()=>window.opener),null);
+  assert.equal(await page.evaluate(()=>!!documentPictureInPicture.window),true);
+
+  const fill=p=>p.locator('#redmine-companion-hours').getByRole('button',{name:'Заполнить',exact:true});
+  const hours=p=>p.locator('input[name="time_entry[hours]"]');
+  const reveal=p=>p.evaluate(()=>{
+    document.querySelector('#update').innerHTML='<p><label for="time_entry_hours">Часы</label> <input id="time_entry_hours" name="time_entry[hours]" type="text"></p>';
+  });
+  const unrelated=await ctx.newPage();
+  await unrelated.goto(base+'/issues/456');
+  await reveal(unrelated);
+  assert.equal(await fill(unrelated).isVisible(),false);
+  await unrelated.close();
+  assert.equal(await fill(issueTab).count(),0);
+  await reveal(issueTab);
+  await hours(issueTab).fill('2.25');
+  await fill(issueTab).click();
+  assert.equal(await hours(issueTab).inputValue(),'2.25');
+  await issueTab.locator('#redmine-companion-hours [role=status]').getByText(/уже заполнено/).waitFor();
+  await hours(issueTab).clear();
+  await fill(issueTab).click();
+  assert.equal(await hours(issueTab).inputValue(),'1.00');
+  assert.equal(await issueTab.locator('textarea[name="issue[notes]"]').inputValue(),'draft not for submission');
+  assert.equal(await issueTab.locator('select#issue_status_id').inputValue(),'1');
+  assert.equal((await state(issueTab)).phase,'running');
+  assert.equal(startCount,0);
+  assert.equal(logCount,0);
+  await button(pip,'Пауза').click();
+  await button(pip,'Продолжить').waitFor();
+  const frozen=await state(page);
+  assert.equal(frozen.phase,'paused');
+  assert.equal(frozen.ms,3601000);
+  await preview(pip,'timer-paused');
+  await page.clock.setFixedTime(new Date(original.since+10001000));
+  await reveal(issueTab); // Replace an already initialized field, as Redmine can do.
+  await fill(issueTab).click();
+  assert.equal(await hours(issueTab).inputValue(),'1.00');
+  assert.deepEqual(await state(issueTab),frozen);
+  assert.equal(startCount,0);
+  assert.equal(logCount,0);
+  if (previewMode) await issueTab.locator('#issue-form #update').screenshot({path:'dist/v045-hours.png'});
+  console.log('FILL_OK: running/paused, dynamic field, mismatched issue, protected existing value and no writes');
+
+  await issueTab.goto(base+'/projects'); // A different tab can navigate.
+  assert.equal(await page.evaluate(()=>!!documentPictureInPicture.window),true);
+  await issueTab.close();
+  await button(pip,'Скрыть').click();
+  await launch(page).waitFor();
+  assert.equal(pip.isClosed(),true);
+  assert.deepEqual(await state(page),frozen);
+  pip=await pipOf(page,launch(page));
+  await button(pip,'Продолжить').click();
+  await button(pip,'Пауза').waitFor();
+  await page.reload(); // Chromium closes PiP when its opener navigates.
+  assert.equal(pip.isClosed(),true);
+  assert.equal((await state(page)).phase,'running');
+  assert.equal((await state(page)).id,original.id);
+  pip=await pipOf(other,launch(other));
+  await button(pip,'Завершить').click();
+  await button(pip,'Не списывать').waitFor();
+  await preview(pip,'timer-decision');
+  const before=await state(other);
+  const stale=await newPage(panel(pip).getByRole('link',{name:'К списанию'}));
   await stale.waitForFunction(()=>document.querySelector('#time_entry_hours')?.value);
-  assert.equal(await stale.url(),base+form);
-  assert.ok(host.url().endsWith('#redmine-companion-timer'));
-  await button(host,'Не списывать').click();
-  await preview(host,'timer-discard');
-  assert.equal(await host.evaluate(()=>document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight),true);
-  await host.keyboard.press('Escape');
-  assert.deepEqual(await state(host),before);
-  await button(host,'Не списывать').click();
-  await button(host,'Назад').click();
-  assert.deepEqual(await state(host),before);
-  await button(host,'Не списывать').click();
-  await button(host,'Удалить замер').click();
-  await panel(host).getByText('Таймер остановлен').waitFor();
+  assert.equal(stale.url(),base+form);
+  assert.equal(await windowId(other),await windowId(stale));
+  assert.equal(await stale.evaluate(()=>window.opener),null);
+  assert.equal(await other.evaluate(()=>!!documentPictureInPicture.window),true);
+  console.log('PIP_OK: direct start, trusted Hide/Restore, opener reload, task and form in normal tabs');
+
+  await button(pip,'Не списывать').click();
+  await preview(pip,'timer-discard');
+  await pip.keyboard.press('Escape');
+  assert.deepEqual(await state(other),before);
+  await button(pip,'Не списывать').click();
+  await button(pip,'Назад').click();
+  assert.deepEqual(await state(other),before);
+  await button(pip,'Не списывать').click();
+  await button(pip,'Удалить замер').click();
+  await panel(pip).getByText('Таймер остановлен').waitFor();
   assert.equal(await state(other),null);
   await stale.getByRole('button',{name:'Списать в Redmine'}).click();
   await panel(stale).getByText(/Списание недоступно/).waitFor();
   await stale.close();
-  await host.close();
+  const closed=pip.waitForEvent('close');
+  await button(pip,'Закрыть окно').click();
+  await closed;
   assert.equal(logCount,0);
   assert.equal(startCount,0);
   assert.equal(status,'открыто');
   console.log('DISCARD_OK: cancel, Escape, confirm, old form blocked, no extra POST');
-  await page.goto(base+issue);
-  const restart=page.getByRole('link',{name:'Запустить таймер',exact:true});
-  await restart.waitFor();
-  await page.evaluate(()=>{window.originalOpen=window.open;window.open=()=>null});
-  await restart.click();
-  await panel(page).getByText(/Окно заблокировано/).waitFor();
-  await button(page,'Пауза').click();
-  await button(page,'Продолжить').click();
-  await button(page,'Завершить').click();
-  await button(page,'К списанию').click();
-  await panel(page).getByRole('link',{name:'Открыть форму в новой вкладке'}).waitFor();
-  await page.evaluate(()=>{window.open=window.originalOpen});
-  host=await popup(button(page,'Открыть окно'));
+
+  await start.waitFor();
+  await page.evaluate(()=>{
+    Object.defineProperty(documentPictureInPicture,'requestWindow',{configurable:true,value:()=>Promise.reject(new Error('blocked'))});
+  });
+  await start.click();
+  await panel(page).getByText(/не открыл окно/).waitFor();
+  assert.equal((await state(page)).phase,'running');
+  assert.equal(ctx.pages().length,2);
+  assert.equal(await panel(page).getByRole('button',{name:'Пауза'}).count(),0);
+  assert.equal(await panel(page).locator('[data-companion-clock]').count(),0);
+  await page.evaluate(()=>{delete documentPictureInPicture.requestWindow});
+  pip=await pipOf(page,launch(page));
+  await page.clock.setFixedTime(new Date((await state(page)).since+45000));
+  await button(pip,'Завершить').click();
   assert.equal(startCount,0);
   assert.equal(logCount,0);
-  console.log('FALLBACK_OK: restart without status POST, popup blocked, recovery');
-  const entry=await popup(button(host,'К списанию'));
+  console.log('FALLBACK_OK: PiP rejection retains state with minimal restore only');
+
+  const entry=await newPage(panel(pip).getByRole('link',{name:'К списанию'}));
   assert.equal(logCount,0);
   await entry.waitForFunction(()=>document.querySelector('#time_entry_hours')?.value);
   assert.ok(Number(await entry.locator('#time_entry_hours').inputValue()) >= 0.01);
@@ -190,22 +253,25 @@ try {
   await entry.getByRole('button',{name:'Списать в Redmine'}).click();
   await panel(entry).getByText(/Ответ не получен/).waitFor();
   assert.equal((await state(other)).phase,'uncertain');
-  await button(host,'Нет записи').waitFor();
-  assert.equal(await button(host,'Не списывать').count(),0);
+  await button(pip,'Нет записи').waitFor();
+  assert.equal(await button(pip,'Не списывать').count(),0);
   await entry.getByRole('button',{name:'Списать в Redmine'}).click();
   await panel(entry).getByText(/Списание недоступно/).waitFor();
   assert.equal(logCount,2);
-  host.once('dialog',dialog=>dialog.accept());
-  await button(host,'Нет записи').click();
-  await panel(host).getByText('Готово к списанию',{exact:true}).waitFor();
+  await reveal(page);
+  await fill(page).waitFor({state:'hidden'});
+  page.once('dialog',dialog=>dialog.accept());
+  await button(pip,'Нет записи').click();
+  await panel(pip).getByText('Готово к списанию',{exact:true}).waitFor();
   assert.equal((await state(entry)).ms,ready.ms);
   outcome='ok';
   await entry.getByRole('button',{name:'Списать в Redmine'}).click();
   await entry.waitForURL('**/123/time_entries');
   assert.equal(logCount,3); assert.ok(Number(spent) >= 0.01);
   assert.equal(await state(other),null);
+  await fill(page).waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
   assert.equal(profileReads > 0,customHeader);
   if (customHeader) console.log('PROFILE_OK: own account resolved without a profile link in the page header');
-  console.log('BROWSER_OK: local start without a status write, 2 tabs, reload, pause, failure/ambiguity, successful manual log');
+  console.log('BROWSER_OK: local start, PiP only, click-to-fill, failure/ambiguity, manual log');
 } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }
