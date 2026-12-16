@@ -6,3 +6,11 @@ node_modules/
 *.local
 test-results/
 playwright-report/
+
+# Local secrets, captured pages and private report exports
+*.har
+*.private.*
+secrets/
+scratch/
+browser-profile/
+reports/

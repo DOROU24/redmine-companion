@@ -10,7 +10,7 @@
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/js/select2.min.js
 // @require     https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.4/js/bootstrap.min.js
-// @version     0.4.5
+// @version     0.5.0
 // @resource    select4_CSS  https://cdnjs.cloudflare.com/ajax/libs/select2/4.0.0/css/select2.min.css
 // @grant       unsafeWindow
 // @grant       GM_getValue
@@ -422,14 +422,10 @@ var showConfigLightBoxOnComplete = function () {
             });
             $activityEl.val(defaultActivity);
         });
-        getApiKey().then(function(value) {
-            $('#api_key').val(value);
-        });
         $('#config_form').on('submit.save_config', function (e) {
             GM_setValue('user_role', $('#user_role').val());
             GM_setValue('is_reviewer', $('#reviewer').prop('checked'));
             GM_setValue('def_activity', $('#activity').val());
-            GM_setValue('api_key', $('#api_key').val());
             FIELDS.ACTIVITY.val(getDefaultActivity());
             unsafeWindow.jQuery.fancybox.close();
         });
