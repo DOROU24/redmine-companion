@@ -1,0 +1,8 @@
+dist/
+node_modules/
+.env
+.env.*
+*.log
+*.local
+test-results/
+playwright-report/
