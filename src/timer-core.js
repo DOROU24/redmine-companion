@@ -69,29 +69,58 @@ const CompanionTimer = (() => {
   function store(storage, locks, user, { now = Date.now, emit = () => {} } = {}) {
     if (!validId(user)) throw Error('Войдите в Redmine');
     const key = 'redmine-companion:timer:v1:' + user;
-    function read() {
+    function snapshot() {
       const raw = storage.getItem(key);
-      if (raw === null) return null;
+      if (raw === null) return {active:null,recovery:null};
       const value = JSON.parse(raw);
-      if (!valid(value)) throw Error('Состояние таймера повреждено; данные не перезаписаны');
-      return value;
+      if (valid(value)) return {active:value,recovery:null}; // v0.5.1 and earlier
+      if (value?.v===2 && (value.active===null || valid(value.active)) &&
+          valid(value.recovery) && value.recovery.phase==='ready' && value.active?.id!==value.recovery.id) {
+        return {active:value.active,recovery:value.recovery};
+      }
+      throw Error('Состояние таймера повреждено; данные не перезаписаны');
     }
     function lock(fn) {
       if (!locks?.request) throw Error('Для синхронизации нужен Chromium с Web Locks');
       return locks.request(key, async () => {
-        let s = read();
-        const update = (op, item) => {
-          s = step(s, op, now(), item);
-          if (s === null) storage.removeItem(key);
-          else storage.setItem(key, JSON.stringify(s));
+        let {active,recovery} = snapshot();
+        const persist = () => {
+          if (recovery) storage.setItem(key,JSON.stringify({v:2,active,recovery}));
+          else if (active) storage.setItem(key,JSON.stringify(active));
+          else storage.removeItem(key);
           emit();
-          return s;
         };
-        return fn({ get: () => s, update });
+        const update = (op, item) => {
+          active = step(active, op, now(), item);
+          persist();
+          return active;
+        };
+        const parkAfterReview = (item,newId) => {
+          const {fillId, ...rest} = step(active,'retryAfterReview',now(),item);
+          if (recovery && (!validFillId(newId) || newId===recovery.id || newId===active.id)) {
+            throw Error('Не удалось отложить замер; данные сохранены.');
+          }
+          // If the slot is occupied, make the older measurement available first.
+          // Exchange both states atomically; there is never a third saved timer.
+          active=recovery ? {...recovery,id:newId} : null;
+          recovery={...rest,phase:'ready'};
+          persist();
+        };
+        const restoreRecovery = (id,newId) => {
+          if (active || !recovery || recovery.id!==id || !validFillId(newId) || id===newId) {
+            throw Error('Замер изменился или уже запущен другой таймер.');
+          }
+          active={...recovery,id:newId}; // Ignore stale form links from before parking.
+          recovery=null;
+          persist();
+          return active;
+        };
+        return fn({ get: () => active, update, parkAfterReview, restoreRecovery });
       });
     }
-    return { key, read, lock };
+    return { key, read: () => snapshot().active, snapshot, lock };
   }
+
   const clock = ms => {
     const sec = Math.floor(ms / 1000);
     return [Math.floor(sec/3600), Math.floor(sec/60)%60, sec%60].map(x => String(x).padStart(2,'0')).join(':');

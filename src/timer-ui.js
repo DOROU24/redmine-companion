@@ -2,7 +2,8 @@
 const companionBrowser = (() => {
   const C = CompanionTimer;
   let storage, mount, pip, pipMount, account, beginning, syncHours, note = '';
-  let startLink, starting = false, opening, lastFill;
+  let startLink, starting = false, opening, shownState, lastState;
+  const quiet=s=>s && ['filled','uncertain'].includes(s.phase);
   const waiting=s=>s && ['ready','filled'].includes(s.phase);
   const unavailable = 'Chrome не открыл окно поверх остальных. Замер не потерян: попробуй «Показать таймер» ещё раз.';
   const noPip = 'Этот браузер не поддерживает окно поверх остальных. Замер сохранён в этом браузере.';
@@ -11,7 +12,15 @@ const companionBrowser = (() => {
     style.textContent = companionResource('timer_CSS');
     d.head.append(style);
   }
-  async function openPip() {
+  function closePip() {
+    const opened=pip;
+    pip=null; pipMount=null; shownState=null;
+    if (opened && !opened.closed) opened.close();
+  }
+  function sameView(before,after) {
+    return before?.id===after?.id && before?.phase===after?.phase && before?.fillId===after?.fillId;
+  }
+  async function openPip(explicitRecovery=false) {
     if (pip && !pip.closed) { pip.focus(); return; }
     if (opening) return opening;
     const api = window.documentPictureInPicture;
@@ -19,11 +28,15 @@ const companionBrowser = (() => {
     const task = async () => {
       // requestWindow must run in the same gesture, before waiting for storage.
       let opened;
-      const previousFill=storage?.read()?.fillId;
+      const before=storage?.read();
+      if (quiet(before) && !explicitRecovery) return;
       try { opened = await api.requestWindow({width:288,height:150,preferInitialWindowPlacement:true}); }
       catch { throw Error(unavailable); }
-      if (storage?.read()?.fillId!==previousFill) { opened.close(); return; }
+      const after=storage?.read();
+      const startingFresh=!before && starting && (!after || after.phase==='running');
+      if (!(startingFresh || (after && sameView(before,after)))) { opened.close(); return; }
       pip=opened;
+      shownState=after;
       const d = opened.document;
       d.title = 'Таймер Redmine';
       d.documentElement.lang = 'ru';
@@ -34,7 +47,7 @@ const companionBrowser = (() => {
       pipMount.setAttribute('aria-label','Таймер Redmine');
       d.body.append(pipMount);
       opened.addEventListener('pagehide',()=>{
-        if (pip===opened) {pip=null; pipMount=null; render();}
+        if (pip===opened) {pip=null; pipMount=null; shownState=null; render();}
       },{once:true});
       if (note === unavailable || note === noPip) note = '';
       render();
@@ -157,24 +170,34 @@ const companionBrowser = (() => {
   }
   function render() {
     if (!mount) return;
-    let s;
-    try { s = storage?.read(); } catch { note = 'Не удалось прочитать состояние таймера; данные не удалены.'; }
+    let s,recovery;
+    try {
+      const snapshot=storage?.snapshot();
+      s=snapshot?.active; recovery=snapshot?.recovery;
+      if (lastState?.id && lastState.id!==s?.id) note='';
+      lastState=s;
+    } catch { note = 'Не удалось прочитать состояние таймера; данные не удалены.'; }
     if (startLink) startLink.style.display = s ? 'none' : '';
     syncHours?.();
-    const hidePip=Boolean((s?.fillId && s.fillId!==lastFill) || (!s && lastFill));
-    lastFill=s?.fillId;
-    if (hidePip && pip && !pip.closed) pip.close();
-    const floating = !hidePip && pipMount && pip && !pip.closed;
-    mount.hidden = floating || (!s && !note);
-    renderPanel(mount,s,false);
-    if (floating) renderPanel(pipMount,s,true);
+    const done=!s && !starting;
+    const replaced=shownState && s?.id!==shownState.id;
+    const parked=quiet(s) && !sameView(shownState,s);
+    if (pip && (done || replaced || parked)) closePip();
+    const floating=Boolean(pipMount && pip && !pip.closed);
+    mount.hidden=floating || (!s && !recovery && !note);
+    renderPanel(mount,s,false,recovery);
+    if (floating) {
+      shownState=s;
+      renderPanel(pipMount,s,true);
+    }
   }
+
   const glyphs = {
     pause:'M8 5v14M16 5v14', play:'M6 4l13 8-13 8Z', finish:'M5 12l5 5L20 6',
     open:'M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5',
     popup:'M3 5h18v14H3ZM12 11h6v5h-6Z', close:'M6 6l12 12M18 6L6 18', hide:'M5 12h14'
   };
-  function renderPanel(root,s,floating) {
+  function renderPanel(root,s,floating,recovery) {
     const d = root.ownerDocument;
     const hadFocus = root.contains(d.activeElement);
     root.replaceChildren();
@@ -222,9 +245,9 @@ const companionBrowser = (() => {
     if (!waiting(s)) delete root.dataset.discard;
     const confirming=waiting(s) && root.dataset.discard===s.id;
     root.onkeydown=e=>{
-      if (e.key==='Escape' && confirming) {
-        e.preventDefault();
-        confirmDiscard(false);
+      if (e.key==='Escape') {
+        if (confirming) { e.preventDefault(); confirmDiscard(false); }
+        else if (floating) { e.preventDefault(); closePip(); render(); }
       }
     };
     const card=add(root,'div',floating ? 'window' : 'mini');
@@ -232,9 +255,16 @@ const companionBrowser = (() => {
     card.dataset.phase=s?.phase || 'idle';
     if (!floating) {
       if (s) {
-        const buttonText=s.phase==='filled' ? 'Вернуть замер' : s.fillId && s.phase==='uncertain' ? 'Проверить списание' : 'Показать таймер';
-        const launch=btn(card,buttonText,openPip,'launch','popup');
+        const buttonText=s.phase==='filled' ? 'Вернуть замер' : s.phase==='uncertain' ? 'Проверить списание' : 'Показать таймер';
+        const launch=btn(card,buttonText,()=>openPip(true),quiet(s)?'recovery':'launch',quiet(s)?undefined:'popup');
         launch.title=label+' · #'+s.issue;
+      }
+      if (recovery) {
+        const recover=btn(card,s ? 'Отложенный замер #'+recovery.issue : 'Вернуть замер',
+          ()=>storage.lock(t=>t.restoreRecovery(recovery.id,crypto.randomUUID())),'recovery');
+        recover.disabled=Boolean(s);
+        recover.title=(s ? 'Доступен после завершения текущего таймера. ' : '')+
+          'Отложенный замер #'+recovery.issue+' · '+C.clock(recovery.ms);
       }
     } else if (s) {
       const top=add(card,'div','top');
@@ -245,7 +275,7 @@ const companionBrowser = (() => {
       icon(issue,'open');
       const title=add(top,'div','title',s.title);
       if (s.title) title.title=s.title;
-      const hide=btn(top,'',()=>d.defaultView.close(),'quiet','hide');
+      const hide=btn(top,'',()=>{closePip();render();},'quiet','close');
       hide.setAttribute('aria-label','Скрыть');
       hide.title='Скрыть таймер, не сбрасывая время';
       const metric=add(card,'div','metric');
@@ -273,20 +303,22 @@ const companionBrowser = (() => {
         icon(entry,'open');
         btn(row,'Не списывать',()=>confirmDiscard(true),'skip');
       } else if (s.phase==='uncertain') {
-        btn(row,'Уже списано',() => {
-          if (window.confirm('В Redmine уже есть запись времени для этой работы?')) return change('saved')();
-        });
-        btn(row,'Нет записи',() => {
-          if (window.confirm('Проверь журнал Redmine. Подтверждаешь, что запись не появилась?')) return change('retryAfterReview')();
-        });
+        btn(row,'Уже списано',change('saved')).title='Запись есть в журнале. Убрать местный замер';
+        btn(row,'Нет записи',()=>{
+          note='';
+          closePip();
+          render();
+          return storage.lock(t=>t.parkAfterReview(s,crypto.randomUUID()));
+        }).title='Записи нет в журнале. Скрыть и отложить замер без отправки';
       }
       if (hadFocus && !confirming) row.querySelector('button,a')?.focus();
     } else if (starting && !note) {
       add(card,'div','empty','Запускаем таймер…');
+      btn(card,'Скрыть',()=>{closePip();render();},'secondary','close');
     } else {
       add(card,'div','empty','Таймер остановлен');
       add(card,'div','help','Новый отсчёт можно начать из задачи в Redmine.');
-      btn(card,'Закрыть окно',()=>d.defaultView.close(),'secondary','close');
+      btn(card,'Закрыть окно',()=>{closePip();render();},'secondary','close');
     }
     if (note) {
       const message=add(card,'div','note',note);
@@ -361,7 +393,7 @@ const companionBrowser = (() => {
       const lockVersion = form.querySelector('input[name="issue[lock_version]"], input[name=lock_version]');
       const oldLock = lockVersion?.value;
       note = '';
-      display = openPip().then(()=>null,error=>error);
+      if (!quiet(prior)) display = openPip().then(()=>null,error=>error);
       await storage.lock(async t => {
         const current=t.get();
         if (current && current.issue!==issue) throw Error('В другой вкладке уже запущен таймер по задаче #'+current.issue);
@@ -469,8 +501,9 @@ const companionBrowser = (() => {
           }
           try {
             // Associate only a form actually populated by the explicit gesture.
-            tracked.set(field,s.id);
-            t.update('fill',{id:s.id,ms,fillId:crypto.randomUUID()});
+            const fillId=crypto.randomUUID();
+            tracked.set(field,{id:s.id,fillId});
+            t.update('fill',{id:s.id,ms,fillId});
           } catch (error) {
             tracked.delete(field);
             field.value='';
@@ -491,7 +524,7 @@ const companionBrowser = (() => {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.isTrusted) return;
-      if (!linked || linked!==active?.id || active.phase!=='filled') {
+      if (!linked || linked.id!==active?.id || linked.fillId!==active.fillId || active.phase!=='filled') {
         message.textContent=active?.phase==='uncertain'
           ? 'Сначала проверь журнал трудозатрат; повторная отправка может создать дубль.'
           : 'Замер изменился. Очисти часы и при необходимости снова нажми «Заполнить».';
@@ -516,13 +549,9 @@ const companionBrowser = (() => {
       form.addEventListener('change',laterEdit,{capture:true});
       storage.lock(async t=>{
         const s=t.get();
-        if (s?.id!==linked || s.phase!=='filled') throw Error('Замер изменился. Списание не отправлено.');
+        if (s?.id!==linked.id || s.fillId!==linked.fillId || s.phase!=='filled') throw Error('Замер изменился. Списание не отправлено.');
         message.textContent='Проверяю журнал перед отправкой…';
-        let reader, before;
-        try {
-          reader=await CompanionReportData.openReader({origin:location.origin,user:user(),signal:AbortSignal.timeout(10000)});
-          before=await issueTimeEntries(reader.json,issue);
-        } catch { /* The explicit native-form submit is still allowed, but do not assume success. */ }
+        const baseline=await entryBaseline(issue);
         if (edited || !form.isConnected) throw Error('Черновик изменился. Проверь его и нажми отправку снова.');
         t.update('uncertain',s);
         let result;
@@ -541,16 +570,7 @@ const companionBrowser = (() => {
         const savedIssue=response.ok && response.redirected && !errors(page) &&
           C.issueLocation(response.url,issue,location.origin) && page.querySelector('#content div.issue');
         if (!savedIssue) throw Error('Списание не подтверждено. Проверь журнал Redmine перед повтором.');
-        let proof=false;
-        try {
-          if (before && reader) {
-            const after=await issueTimeEntries(reader.json,issue);
-            proof=Boolean(C.confirmedTimeEntry(before,after,{
-              issue,user:user(),hours:body.get('time_entry[hours]'),activity:body.get('time_entry[activity_id]'),
-              comments:body.get('time_entry[comments]')
-            }));
-          }
-        } catch {}
+        const proof=await proveTimeEntry(baseline,issue,body);
         if (proof) t.update('saved',s);
         if (edited) {
           throw Error(proof ? 'Время списано. Новые правки остались в форме; перед новой отправкой очисти поле часов.'
@@ -584,6 +604,22 @@ const companionBrowser = (() => {
     }
     return rows;
   }
+  async function entryBaseline(issue) {
+    try {
+      const reader=await CompanionReportData.openReader({origin:location.origin,user:user(),signal:AbortSignal.timeout(10000)});
+      return {reader,before:await issueTimeEntries(reader.json,issue)};
+    } catch { return null; } // A deliberately submitted form may proceed, but don't assume it succeeded.
+  }
+  async function proveTimeEntry(baseline,issue,body) {
+    if (!baseline) return false;
+    try {
+      const after=await issueTimeEntries(baseline.reader.json,issue);
+      return Boolean(C.confirmedTimeEntry(baseline.before,after,{
+        issue,user:user(),hours:body.get('time_entry[hours]'),activity:body.get('time_entry[activity_id]'),
+        comments:body.get('time_entry[comments]')
+      }));
+    } catch { return false; }
+  }
   function prepareTimeForm() {
     const id = location.pathname.match(/^\/issues\/([1-9]\d*)\/time_entries\/new\/?$/)?.[1];
     if (!id) return;
@@ -593,33 +629,66 @@ const companionBrowser = (() => {
     let original;
     try { original = storage.read(); } catch { return; }
     if (original?.issue !== id || !field || !['ready','filled','uncertain'].includes(original.phase)) return;
-    field.value = C.hours(original.ms);
+    if (waiting(original) && !field.value) field.value=C.hours(original.ms);
+    const message=document.createElement('p');
+    message.setAttribute('role','status');
+    form.append(message);
     form.addEventListener('submit', event => {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.isTrusted) return;
       const submitter = event.submitter;
+      const path=new RegExp('^(?:'+issuePath(id)+'/time_entries|/time_entries)/?$');
+      let body;
+      try {
+        if (submitter && ['formaction','formmethod','formtarget','formenctype'].some(name=>submitter.hasAttribute(name))) {
+          throw Error('Нестандартная кнопка отправки. Часы не отправлены.');
+        }
+        checkSubmit(form,path);
+        body=submitter ? new FormData(form,submitter) : new FormData(form);
+        if (body.getAll('time_entry[hours]').length!==1 || C.hourUnits(body.get('time_entry[hours]'))===null) throw Error('Укажи ненулевое время');
+      } catch (error) {
+        message.textContent=error.message;
+        return;
+      }
+      let edited=false;
+      const laterEdit=()=>{edited=true;};
+      form.addEventListener('input',laterEdit,{capture:true});
+      form.addEventListener('change',laterEdit,{capture:true});
       storage.lock(async t => {
         const s = t.get();
         if (s?.id !== original.id || !waiting(s)) throw Error('Списание недоступно: проверь состояние таймера');
-        if (!field.value || !(Number(field.value.replace(',','.')) > 0)) throw Error('Укажи ненулевое время');
+        message.textContent='Проверяю журнал перед отправкой…';
+        const baseline=await entryBaseline(id);
+        if (edited || !form.isConnected) throw Error('Черновик изменился. Проверь его и нажми отправку снова.');
         // If the tab is closed mid-request, another tab sees uncertain and cannot resubmit.
         t.update('uncertain',s);
         let result;
         try {
-          result = await submit(form,{path:new RegExp('^(?:'+issuePath(id)+'/time_entries|/time_entries)/?$'),submitter});
+          result = await submit(form,{path,body});
         } catch { throw Error('Ответ не получен. Перед повтором обязательно проверь журнал Redmine.'); }
         const { response,page }=result;
         if (errors(page) && !response.redirected) {
           t.update('retryAfterReview',s);
           throw Error('Redmine отклонил списание. Проверь обязательные поля; время сохранено.');
         }
-        if (!response.ok || !response.redirected || errors(page) || !page.querySelector('.flash.notice,#flash_notice')) {
+        const target = new URL(response.url);
+        if (!response.ok || !response.redirected || errors(page) || target.origin!==location.origin ||
+            !(path.test(target.pathname) || C.issueLocation(target.href,id,location.origin))) {
           throw Error('Списание не подтверждено. Перед повтором проверь журнал Redmine.');
         }
-        t.update('saved',s);
-        location.assign(response.url);
-      }).catch(error => notify(error.message));
+        const proof=await proveTimeEntry(baseline,id,body);
+        if (proof) t.update('saved',s);
+        if (edited) {
+          throw Error(proof ? 'Время списано. Новые правки остались в форме.'
+            : 'Redmine ответил, но списание не подтверждено. Новые правки сохранены; проверь журнал.');
+        }
+        location.assign(target.href);
+      }).catch(error=>{message.textContent=error.message;})
+        .finally(()=>{
+          form.removeEventListener('input',laterEdit,true);
+          form.removeEventListener('change',laterEdit,true);
+        });
     },true);
   }
   function current(issue) {
@@ -632,10 +701,7 @@ const companionBrowser = (() => {
   async function finish(issue) {
     const s=current(issue);
     if (!s) return;
-    const display = navigator.userActivation?.isActive ? openPip().then(()=>null,error=>error) : null;
     if (['paused','running'].includes(s.phase)) await storage.lock(t=>t.update('finish',s));
-    const error = await display;
-    if (error) notify(error.message);
   }
   document.addEventListener('DOMContentLoaded',ready,{once:true});
   if (document.readyState !== 'loading') ready();

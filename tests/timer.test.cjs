@@ -91,3 +91,48 @@ test('verifying a time-entry requires a new unique id, exact task/user/amount an
   assert.equal(t.confirmedTimeEntry([], [{...row,activity:{id:8}}],expected),null);
   assert.equal(t.confirmedTimeEntry([], [{...row,comments:'Другой отчёт'}],expected),null);
 });
+
+test('legacy pending data parks atomically and can be restored without linking stale forms',async()=>{
+  const values=new Map();
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  const locks={request:async (key,fn)=>fn()};
+  const a=t.store(storage,locks,'7',{now:()=>4000}), b=t.store(storage,locks,'7');
+  const filled=t.step(t.step(null,'start',0,item),'fill',3500,{...item,ms:3500,fillId:'draft-a'});
+  const old=t.step(filled,'uncertain',3600,item);
+  values.set(a.key,JSON.stringify(old));
+  assert.deepEqual(b.read(),old);
+  await a.lock(l=>l.parkAfterReview(old,'not-needed'));
+  assert.equal(b.read(),null);
+  assert.equal(b.snapshot().recovery.ms,3500);
+  assert.equal(b.snapshot().recovery.fillId,undefined);
+  await a.lock(l=>l.update('start',{...item,id:'next'}));
+  assert.equal(b.snapshot().recovery.ms,3500);
+  await assert.rejects(a.lock(l=>l.restoreRecovery(old.id,'later')));
+  await a.lock(l=>{
+    const current=l.get();
+    l.update('finish',current); l.update('discard',current);
+  });
+  const restored=await a.lock(l=>l.restoreRecovery(old.id,'restored-id'));
+  assert.equal(restored.phase,'ready'); assert.equal(restored.ms,3500);
+  assert.notEqual(restored.id,old.id);
+  assert.deepEqual(b.snapshot(),{active:restored,recovery:null});
+});
+test('a second unresolved measurement exchanges slots rather than overwriting either one',async()=>{
+  const values=new Map();
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  const locks={request:async (key,fn)=>fn()};
+  const t1=t.store(storage,locks,'1',{now:()=>3000});
+  const old=t.step(t.step(t.step(null,'start',0,item),'finish',3000,item),'uncertain',3000,item);
+  values.set(t1.key,JSON.stringify(old));
+  await t1.lock(l=>{
+    l.parkAfterReview(old,'not-needed');
+    const next=l.update('start',{...item,id:'next',issue:'456'});
+    l.update('finish',next);
+    l.update('uncertain',next);
+    l.parkAfterReview(next,'older-reopened');
+  });
+  assert.equal(t1.read().id,'older-reopened');
+  assert.equal(t1.read().ms,3000);
+  assert.equal(t1.snapshot().recovery.id,'next');
+  assert.equal(t1.snapshot().recovery.issue,'456');
+});

@@ -55,6 +55,9 @@
   & .rc-launch {background:#14263b; color:#fff; gap:12px; width:100%; padding:10px 13px; flex-wrap:wrap}
   & .rc-launch:hover {background:#233e5d}
   & .rc-launch:focus-visible {outline-offset:-3px}
+  & .rc-recovery {min-height:28px; padding:4px 10px; font-size:12px; color:var(--muted); background:white; border-radius:11px}
+  & .rc-recovery:disabled {cursor:default; opacity:.72}
+  & .rc-recovery:focus-visible {outline-offset:-3px}
 }
 @media (max-width:320px) {
   #redmine-companion-timer .rc-window {padding:12px}
